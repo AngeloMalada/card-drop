@@ -86,3 +86,29 @@ def test_cardtrader_unknown_condition_raises(monkeypatch):
     with pytest.raises(RuntimeError, match="condition") as e:
         lister.post(ROW)
     assert "SECRET-TOKEN" not in str(e.value)
+
+
+class ListSession(FakeSession):
+    def __init__(self, bps):
+        super().__init__()
+        self.bps = bps
+
+    def get(self, url, params=None, timeout=None):
+        if url.endswith("/blueprints/export"):
+            return Resp(self.bps)
+        return super().get(url, params, timeout)
+
+
+def test_cardtrader_set_code_narrows_printings(monkeypatch):
+    mk = lambda i, c: {"id": i, "name": "Dark Magician", "collector_number": c, "editable_properties": EDITABLE}
+    s = ListSession([mk(701, "LOB-EN001"), mk(702, "LOB-EN005")])
+    opened(monkeypatch, s).post(ROW)
+    assert s.posts[0][1]["blueprint_id"] == 702
+
+
+def test_cardtrader_ambiguous_printings_raise(monkeypatch):
+    mk = lambda i, c: {"id": i, "name": "Dark Magician", "collector_number": c, "editable_properties": EDITABLE}
+    s = ListSession([mk(701, "LOB-EN001"), mk(702, "LOB-EN002")])
+    with pytest.raises(RuntimeError, match="2 printings"):
+        opened(monkeypatch, s).post(ROW)
+    assert s.posts == []

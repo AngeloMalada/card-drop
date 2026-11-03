@@ -7,6 +7,7 @@ import cards
 from platforms.browser import BrowserLister, human_type, pause
 
 PRODUCT_URL = "https://www.cardmarket.com/en/YuGiOh/Products?idProduct={id}"
+SEARCH_URL = "https://www.cardmarket.com/en/YuGiOh/Products/Search?searchString={q}"
 
 # VERIFY LIVE: all of these are best guesses; form fields are found by label text.
 SEL = {
@@ -18,7 +19,37 @@ SEL = {
     "submit": re.compile(r"put up for sale|put for sale|offer|sell", re.I),
     "success": [".alert-success", '[role="alert"].success', ".alert.alert-success"],
     "login_url": "/login",
+    # Product page resolved when the URL is a singles page and the sell form is present.
+    "product_path": "/products/singles/",
+    "result_link": 'a[href*="/Products/Singles/"]',
 }
+
+
+def _on_product_page(page) -> bool:
+    return SEL["product_path"] in page.url.lower() and page.get_by_label(SEL["price"]).count() > 0
+
+
+def _open_product_via_search(page, row: dict) -> None:
+    """Fallback when the idProduct redirect doesn't resolve: search by name, open the matching expansion."""
+    from urllib.parse import quote_plus
+    name = row["name"].strip()
+    page.goto(SEARCH_URL.format(q=quote_plus(name)), wait_until="domcontentloaded")
+    pause(page, 1.5, 3)
+    links = page.locator(SEL["result_link"])
+    expansion = (row.get("set_name") or "").strip().lower()
+    code = (row.get("set_code") or "").split("-")[0].strip().lower()
+    for i in range(links.count()):
+        link = links.nth(i)
+        href = (link.get_attribute("href") or "").lower()
+        text = link.inner_text().strip().lower()
+        if name.lower() not in text and name.lower().replace(" ", "-") not in href:
+            continue
+        if (expansion and expansion.replace(" ", "-") in href) or (code and f"/{code}" in href):
+            link.click()
+            page.wait_for_load_state("domcontentloaded")
+            pause(page, 1.5, 3)
+            return
+    raise RuntimeError(f"Couldn't find '{name}' ({row.get('set_name') or 'no set'}) on Cardmarket search.")
 
 
 class CardmarketLister(BrowserLister):
@@ -33,6 +64,10 @@ class CardmarketLister(BrowserLister):
         if SEL["login_url"] in page.url.lower():
             raise RuntimeError("Not logged in to Cardmarket in this Chrome window. Log in, then retry.")
         pause(page, 1.5, 4)
+        if not _on_product_page(page):
+            _open_product_via_search(page, row)
+            if not _on_product_page(page):
+                raise RuntimeError("Opened the Cardmarket product but found no sell form - are you signed in?")
 
         def field(key):
             loc = page.get_by_label(SEL[key]).first

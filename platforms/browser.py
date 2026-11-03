@@ -77,7 +77,10 @@ class BrowserLister:
         self.pw = self.browser = self.ctx = self.page = None
 
     def open(self, settings) -> None:
-        self.pw, self.browser, self.ctx = connect(getattr(settings, "cdp", None))
+        try:
+            self.pw, self.browser, self.ctx = connect(getattr(settings, "cdp", None))
+        except SystemExit as e:  # connect() reports problems via sys.exit(message)
+            raise RuntimeError(str(e)) from None
         self.page = self.ctx.new_page()
         self.page.bring_to_front()
 

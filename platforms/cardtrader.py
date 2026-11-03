@@ -92,12 +92,18 @@ class CardTraderLister:
         self._blueprints = {}
 
     def _get(self, path: str, **params):
-        r = self.session.get(f"{API}{path}", params=params or None, timeout=60)
+        try:
+            r = self.session.get(f"{API}{path}", params=params or None, timeout=60)
+        except requests.RequestException:
+            raise RuntimeError("Couldn't reach CardTrader - check your connection.") from None
         if r.status_code in (401, 403):
             raise RuntimeError("CardTrader rejected the API token - check it in Settings.")
         if r.status_code >= 400:
             raise RuntimeError(f"CardTrader returned HTTP {r.status_code} for {path}.")
-        return r.json()
+        try:
+            return r.json()
+        except ValueError:
+            raise RuntimeError(f"CardTrader sent an unreadable reply for {path}.") from None
 
     def open(self, settings) -> None:
         token = (getattr(settings, "cardtrader_token", "") or "").strip()
@@ -125,7 +131,9 @@ class CardTraderLister:
 
     def _expansion_for(self, row: dict):
         if self._expansions is None:
-            self._expansions = [e for e in self._get("/expansions") if e.get("game_id") == self.game_id]
+            exps = self._get("/expansions")
+            exps = exps.get("array", exps) if isinstance(exps, dict) else exps
+            self._expansions = [e for e in exps if e.get("game_id") == self.game_id]
         code = (row.get("set_code") or "").split("-")[0].strip().lower()
         set_name = _norm(row.get("set_name") or "")
         for e in self._expansions:
@@ -142,10 +150,13 @@ class CardTraderLister:
             raise RuntimeError(f"CardTrader has no expansion matching '{row.get('set_name') or row.get('set_code') or '?'}'.")
         if exp["id"] not in self._blueprints:  # cached per run
             self._blueprints[exp["id"]] = self._get("/blueprints/export", expansion_id=exp["id"])
-        want, code = _norm(row["name"]), (row.get("set_code") or "").strip().lower()
+        want, code = _norm(row["name"]), _norm(row.get("set_code") or "")
         hits = [b for b in self._blueprints[exp["id"]] if _norm(b.get("name", "")) == want]
         if len(hits) > 1 and code:  # several printings: narrow by set code if the blueprint exposes one
             hits = [b for b in hits if code in _blueprint_blob(b)] or hits
+        if len(hits) > 1:
+            raise RuntimeError(f"CardTrader has {len(hits)} printings of '{row['name']}' in {exp.get('name')} "
+                               "and the set code doesn't tell them apart - list this one by hand.")
         if not hits:
             raise RuntimeError(f"CardTrader has no card named '{row['name']}' in {exp.get('name')}.")
         return hits[0]
@@ -158,6 +169,9 @@ class CardTraderLister:
             "quantity": 1,
             "properties": build_properties(bp.get("editable_properties"), row),
         }
-        r = self.session.post(f"{API}/products", json=payload, timeout=60)
+        try:
+            r = self.session.post(f"{API}/products", json=payload, timeout=60)
+        except requests.RequestException:
+            raise RuntimeError("Couldn't reach CardTrader - check your connection.") from None
         if r.status_code >= 400:
             raise RuntimeError(f"CardTrader refused the listing (HTTP {r.status_code}): {r.text[:200]}")

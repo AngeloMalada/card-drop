@@ -24,7 +24,9 @@ SEL = {
 # Fallback: match the "save draft" button by its label in common Vinted languages.
 DRAFT_TEXT = re.compile(r"draft|skic|nacrt|brouillon|entwurf|bozza|borrador|rascunho|concept|szkic|koncept|piszkozat|ciorn", re.I)
 # VERIFY LIVE: label of the publish button in common Vinted languages.
-PUBLISH_TEXT = re.compile(r"upload|objavi|hochladen|mettre en ligne|carica|subir|publicar|uploaden|ladda upp|nahr[aá]t|[IĮ]kelti", re.I)
+PUBLISH_TEXT = re.compile(r"^\s*(?:upload|objavi|hochladen|mettre en ligne|carica|subir|publicar|uploaden|ladda upp|nahr[aá]t|[IĮ]kelti)", re.I)
+# Buttons that add photos, not publish the item ("Upload photos", "Subir fotos", ...).
+PHOTO_TEXT = re.compile(r"photo|foto|slik|fotograf|zdj|kép|bild|imag|nuotrauk", re.I)
 
 
 def title_for(name: str) -> str:
@@ -58,7 +60,12 @@ def publish_button(page):
     btn = first(page, "publish", timeout=3000)
     if btn:
         return btn
-    loc = page.get_by_role("button", name=PUBLISH_TEXT).filter(has_not_text=DRAFT_TEXT).first
+    cands = (page.get_by_role("button", name=PUBLISH_TEXT)
+             .filter(has_not_text=DRAFT_TEXT).filter(has_not_text=PHOTO_TEXT))
+    submit = cands.and_(page.locator('[type="submit"]')).first  # prefer the form's submit button
+    if submit.count():
+        return submit
+    loc = cands.first
     return loc if loc.count() else None
 
 
@@ -236,7 +243,7 @@ class VintedLister(BrowserLister):
     name = "vinted"
 
     def open(self, settings) -> None:
-        self.site = getattr(settings, "site", DEFAULT_SITE).rstrip("/")
+        self.site = (getattr(settings, "site", None) or DEFAULT_SITE).rstrip("/")
         super().open(settings)
 
     def post(self, row: dict) -> None:
