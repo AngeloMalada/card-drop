@@ -5,6 +5,10 @@ Kept free of browser/OCR imports (and of vinted_lister) so any module can use it
 from __future__ import annotations
 
 import json
+import math
+import os
+import shutil
+import threading
 
 import pricing
 from paths import DONE_FILE
@@ -49,9 +53,10 @@ def with_defaults(row: dict, language: str = DEFAULT_LANGUAGE, condition: str = 
 
 def _price(row: dict) -> float:
     try:
-        return float(str(row.get("price") or "").replace(",", "."))
+        value = float(str(row.get("price") or "").replace(",", "."))
     except ValueError:
         return 0.0
+    return value if math.isfinite(value) else 0.0
 
 
 def effective_price(row: dict, platform: str) -> float:
@@ -85,47 +90,112 @@ def apply_price(row: dict) -> dict:
     return row
 
 
+def check_key(platform: str) -> str:
+    """done.json key of the cards that may already be live on `platform` (the lister failed after submitting)."""
+    return f"check:{platform}"
+
+
 def state(row: dict, platform: str, done: dict) -> str:
-    """review | pick version | no price | queued | listed | skipped"""
+    """review | pick version | no product | no price | queued | listed | check listing | skipped"""
     if (row.get("check") or "").strip() == "skipped":
         return "skipped"
     if row.get("image") in done.get(platform, []):
         return "listed"
+    if row.get("image") in done.get(check_key(platform), []):
+        return "check listing"
     if needs_review(row):
         return "review"
     if row.get("match") == "pick" and not row.get("id_product"):
         return "pick version"
+    if platform == "cardmarket" and not row.get("id_product"):
+        return "no product"  # Cardmarket listings are made on a product page: a price alone isn't enough
     if _price(row) <= 0:
         return "no price"
     return "queued"
 
 
+class DoneFileError(RuntimeError):
+    """done.json exists but can't be read: refuse to post rather than forget what is already listed."""
+
+
+_DONE_KEYS = PLATFORMS + tuple(check_key(p) for p in PLATFORMS)
+# done.json is changed by the engine thread and by the app's tile actions.
+_DONE_LOCK = threading.RLock()
+
+
+def _backup_file():
+    return DONE_FILE.with_name(DONE_FILE.name + ".bak")
+
+
+def _damaged(detail) -> DoneFileError:
+    bak = _backup_file()
+    hint = f" (the last good copy is {bak})" if bak.exists() else ""
+    return DoneFileError(f"History file is damaged — see {DONE_FILE}{hint}: {detail}")
+
+
 def load_done() -> dict[str, list[str]]:
-    """done.json as {platform: [image, ...]}. The old format was a flat list (Vinted only)."""
-    try:
-        data = json.loads(DONE_FILE.read_text())
-    except (OSError, ValueError):
+    """done.json as {platform: [image, ...], "check:<platform>": [image, ...]}.
+
+    The old format was a flat list (Vinted only). A missing file is an empty history; a file that can't
+    be read raises DoneFileError (an empty history would re-post everything).
+    """
+    with _DONE_LOCK:
+        try:
+            text = DONE_FILE.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            text = None
+        except OSError as e:
+            raise _damaged(e) from None
+    if text is None:
         data = {}
+    else:
+        try:
+            data = json.loads(text)
+        except ValueError as e:
+            raise _damaged(e) from None
     if isinstance(data, list):
         data = {"vinted": data}
-    if not isinstance(data, dict):
-        data = {}
-    return {p: list(data.get(p) or []) for p in PLATFORMS}
+    if not isinstance(data, dict) or not all(isinstance(data.get(k) or [], list) for k in _DONE_KEYS):
+        raise _damaged("unexpected contents")
+    return {k: list(data.get(k) or []) for k in _DONE_KEYS}
 
 
 def _save_done(done: dict) -> None:
-    DONE_FILE.write_text(json.dumps({p: sorted(done[p]) for p in PLATFORMS}, indent=1))
+    """Write via a temp file + os.replace (never a half-written done.json); keep the previous one as .bak."""
+    tmp = DONE_FILE.with_name(DONE_FILE.name + ".tmp")
+    tmp.write_text(json.dumps({k: sorted(done[k]) for k in _DONE_KEYS}, indent=1), encoding="utf-8")
+    if DONE_FILE.exists():
+        shutil.copy2(DONE_FILE, _backup_file())  # only reached after load_done read it successfully
+    os.replace(tmp, DONE_FILE)
+
+
+def _change(key: str, image: str, add: bool, also_remove: str | None = None) -> None:
+    with _DONE_LOCK:
+        done = load_done()
+        before = {k: list(v) for k, v in done.items()}
+        if add and image not in done[key]:
+            done[key].append(image)
+        if not add and image in done[key]:
+            done[key].remove(image)
+        if also_remove and image in done[also_remove]:
+            done[also_remove].remove(image)
+        if done != before or not DONE_FILE.exists():
+            _save_done(done)
 
 
 def mark_done(platform: str, image: str) -> None:
-    done = load_done()
-    if image not in done[platform]:
-        done[platform].append(image)
-    _save_done(done)
+    """Listed on `platform` (also clears a "check listing" mark)."""
+    _change(platform, image, add=True, also_remove=check_key(platform))
 
 
 def unmark_done(platform: str, image: str) -> None:
-    done = load_done()
-    if image in done[platform]:
-        done[platform].remove(image)
-        _save_done(done)
+    _change(platform, image, add=False)
+
+
+def mark_check(platform: str, image: str) -> None:
+    """The lister failed after submitting: the card may be live. It isn't queued again until you decide."""
+    _change(check_key(platform), image, add=True)
+
+
+def unmark_check(platform: str, image: str) -> None:
+    _change(check_key(platform), image, add=False)

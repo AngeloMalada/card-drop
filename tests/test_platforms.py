@@ -36,3 +36,35 @@ def test_browser_open_converts_systemexit(monkeypatch):
     monkeypatch.setattr(browser, "connect", boom)
     with pytest.raises(RuntimeError, match="Chrome isn't ready"):
         browser.BrowserLister().open(object())
+
+
+def test_vinted_no_navigation_after_upload_is_maybe_posted(monkeypatch):
+    from platforms import vinted
+    clicks = []
+
+    class Btn:
+        def scroll_into_view_if_needed(self): pass
+        def hover(self): pass
+        def click(self): clicks.append("upload")
+
+    class Field:
+        def set_input_files(self, f): pass
+        def press(self, key): pass
+
+    class Page:
+        url = "https://www.vinted.hr/items/new"
+        def goto(self, url, wait_until=None): pass
+        def wait_for_timeout(self, ms): pass
+        def wait_for_function(self, js, timeout=None): pass
+        def wait_for_url(self, pred, timeout=None): raise TimeoutError("still on the form")
+
+    monkeypatch.setattr(vinted, "first", lambda page, key, timeout=15000: Field())
+    monkeypatch.setattr(vinted, "human_type", lambda page, loc, text: None)
+    monkeypatch.setattr(vinted, "ensure_category", lambda page: None)
+    monkeypatch.setattr(vinted, "set_condition", lambda page, c: None)
+    monkeypatch.setattr(vinted, "publish_button", lambda page: Btn())
+    import image_prep
+    monkeypatch.setattr(image_prep, "upload_ready", lambda image: image)
+    with pytest.raises(platforms.MaybePosted, match="did not move on"):
+        vinted.make_listing(Page(), "https://www.vinted.hr", "a.jpg", "Pot of Greed", "d", "1.00", "Very good")
+    assert clicks == ["upload"]

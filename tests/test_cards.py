@@ -44,7 +44,8 @@ def test_vinted_floor():
 
 def test_done_migrates_flat_list(done_file):
     done_file.write_text(json.dumps(["a.jpg", "b.jpg"]))
-    assert cards.load_done() == {"vinted": ["a.jpg", "b.jpg"], "cardmarket": [], "cardtrader": []}
+    assert cards.load_done() == {"vinted": ["a.jpg", "b.jpg"], "cardmarket": [], "cardtrader": [],
+                                 "check:vinted": [], "check:cardmarket": [], "check:cardtrader": []}
     cards.mark_done("cardtrader", "a.jpg")
     assert json.loads(done_file.read_text())["vinted"] == ["a.jpg", "b.jpg"]
     assert cards.load_done()["cardtrader"] == ["a.jpg"]
@@ -106,9 +107,102 @@ def test_migrates_old_appdata(tmp_path, monkeypatch):
     old = tmp_path / "YugiohVintedLister"
     old.mkdir()
     (old / "names.csv").write_text("x")
-    paths._migrate()
+    assert paths._migrate() == tmp_path / "CardDrop"
     assert (tmp_path / "CardDrop" / "names.csv").read_text() == "x"
     assert not old.exists()
     (tmp_path / "YugiohVintedLister").mkdir()  # new dir exists now: leave the old one alone
     paths._migrate()
     assert (tmp_path / "YugiohVintedLister").exists()
+
+
+# -- maybe-posted cards ("check listing") ------------------------------------------
+def test_check_listing_state_is_per_platform():
+    done = {"check:vinted": ["a.jpg"]}
+    assert cards.state(row(), "vinted", done) == "check listing"
+    assert cards.state(row(), "cardtrader", done) == "queued"
+    assert cards.state(row(check="skipped"), "vinted", done) == "skipped"
+
+
+def test_mark_check_and_mark_done_clears_it(done_file):
+    cards.mark_check("vinted", "a.jpg")
+    assert cards.load_done()["check:vinted"] == ["a.jpg"]
+    cards.mark_done("vinted", "a.jpg")
+    done = cards.load_done()
+    assert done["vinted"] == ["a.jpg"] and done["check:vinted"] == []
+    cards.mark_check("cardmarket", "b.jpg")
+    cards.unmark_check("cardmarket", "b.jpg")
+    assert cards.load_done()["check:cardmarket"] == []
+
+
+# -- done.json safety -------------------------------------------------------------
+def test_missing_done_file_is_empty_history(done_file):
+    assert cards.load_done()["vinted"] == []
+
+
+@pytest.mark.parametrize("text", ["{\"vinted\": [\"a.jpg\"", "", "\"oops\"", "{\"vinted\": \"a.jpg\"}"])
+def test_damaged_done_file_raises(done_file, text):
+    done_file.write_text(text)
+    with pytest.raises(cards.DoneFileError, match="History file is damaged") as e:
+        cards.load_done()
+    assert str(done_file) in str(e.value)
+    with pytest.raises(cards.DoneFileError):
+        cards.mark_done("vinted", "b.jpg")  # never overwrites the damaged file with an empty history
+    assert done_file.read_text() == text
+
+
+def test_save_is_atomic_and_keeps_backup(done_file):
+    cards.mark_done("vinted", "a.jpg")
+    assert not done_file.with_name("done.json.bak").exists()  # nothing to back up yet
+    first = done_file.read_text()
+    cards.mark_done("vinted", "b.jpg")
+    assert done_file.with_name("done.json.bak").read_text() == first
+    assert cards.load_done()["vinted"] == ["a.jpg", "b.jpg"]
+    assert not done_file.with_name("done.json.tmp").exists()
+    done_file.write_text("garbage")
+    with pytest.raises(cards.DoneFileError, match="done.json.bak"):  # points at the last good copy
+        cards.load_done()
+
+
+def test_concurrent_marks_are_not_lost(done_file):
+    import threading
+    images = [f"{i}.jpg" for i in range(40)]
+    threads = [threading.Thread(target=cards.mark_done, args=("vinted", img)) for img in images]
+    threads += [threading.Thread(target=cards.mark_check, args=("cardmarket", img)) for img in images]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    done = cards.load_done()
+    assert sorted(done["vinted"]) == sorted(images) and sorted(done["check:cardmarket"]) == sorted(images)
+
+
+# -- Cardmarket needs a product -------------------------------------------------------
+def test_cardmarket_without_product_is_not_queued():
+    typed = row(match="none", id_product="", price="2.00", price_manual="1")
+    assert cards.state(typed, "cardmarket", {}) == "no product"
+    assert cards.state(typed, "vinted", {}) == "queued"
+    assert cards.state(typed, "cardtrader", {}) == "queued"  # CardTrader finds the card by name and set
+    assert cards.state(row(match="pick", id_product="", price="2.00"), "cardmarket", {}) == "pick version"
+
+
+@pytest.mark.parametrize("price", ["nan", "inf", "-inf", "NaN"])
+def test_non_finite_price_is_no_price(price):
+    assert cards._price(row(price=price)) == 0.0
+    assert cards.state(row(price=price), "vinted", {}) == "no price"
+    assert cards.effective_price(row(price=price), "cardmarket") == 0.0
+
+
+def test_migration_failure_keeps_old_folder(tmp_path, monkeypatch):
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    monkeypatch.setattr(paths, "MIGRATION_NOTICE", "")
+    old = tmp_path / "YugiohVintedLister"
+    old.mkdir()
+    (old / "names.csv").write_text("x")
+
+    def locked(src, dst):
+        raise PermissionError(32, "The process cannot access the file")
+    monkeypatch.setattr(paths.os, "rename", locked)
+    assert paths._migrate() == old
+    assert (old / "names.csv").read_text() == "x" and not (tmp_path / "CardDrop").exists()
+    assert paths.MIGRATION_NOTICE.startswith("Couldn't move your data to CardDrop folder:")
+    assert paths.MIGRATION_NOTICE.endswith("using the old folder")

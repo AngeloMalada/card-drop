@@ -112,3 +112,40 @@ def test_cardtrader_ambiguous_printings_raise(monkeypatch):
     with pytest.raises(RuntimeError, match="2 printings"):
         opened(monkeypatch, s).post(ROW)
     assert s.posts == []
+
+
+class PostFails(FakeSession):
+    def __init__(self, outcome):
+        super().__init__()
+        self.outcome = outcome
+
+    def post(self, url, json=None, timeout=None):
+        self.posts.append((url, json))
+        if isinstance(self.outcome, Exception):
+            raise self.outcome
+        return Resp({"error": "x"}, status=self.outcome)
+
+
+def _refused_connection():
+    from urllib3.exceptions import MaxRetryError, NewConnectionError
+    reason = NewConnectionError(None, "Failed to establish a new connection")
+    return ct.requests.ConnectionError(MaxRetryError(None, "/products", reason))
+
+
+@pytest.mark.parametrize("outcome", [ct.requests.ReadTimeout("read timed out"),
+                                     ct.requests.ConnectionError("Connection aborted"), 502])
+def test_cardtrader_unclear_outcome_is_maybe_posted(monkeypatch, outcome):
+    from platforms import MaybePosted
+    with pytest.raises(MaybePosted) as e:
+        opened(monkeypatch, PostFails(outcome)).post(ROW)
+    assert "SECRET-TOKEN" not in str(e.value)
+
+
+@pytest.mark.parametrize("outcome", [ct.requests.ConnectTimeout("connect timed out"), "refused", 422])
+def test_cardtrader_not_sent_or_refused_is_plain_error(monkeypatch, outcome):
+    from platforms import MaybePosted
+    if outcome == "refused":
+        outcome = _refused_connection()
+    with pytest.raises(RuntimeError) as e:
+        opened(monkeypatch, PostFails(outcome)).post(ROW)
+    assert not isinstance(e.value, MaybePosted)

@@ -14,7 +14,7 @@ import requests
 from rapidfuzz import fuzz, process
 
 DB_URL = "https://db.ygoprodeck.com/api/v7/cardinfo.php"
-from paths import DB_CACHE  # {"sets": {name: [[code, set]]}, "ids": {passcode: name}}
+from paths import DB_CACHE  # {"sets": {name: [[code, set, rarity]]}, "ids": {passcode: name}}
 DB_MAX_AGE = 7 * 24 * 3600  # refresh weekly
 
 # Set codes look like LOB-EN005, MP25-EN201, SDK-001, DUNE-DE042 ...
@@ -38,7 +38,8 @@ def _load_db() -> None:
         try:
             data = requests.get(DB_URL, timeout=120).json()["data"]
             db = {
-                "sets": {c["name"]: [[s["set_code"], s["set_name"]] for s in c.get("card_sets", [])] for c in data},
+                "sets": {c["name"]: [[s["set_code"], s["set_name"], s.get("set_rarity") or ""]
+                                   for s in c.get("card_sets", [])] for c in data},
                 "ids": {str(img["id"]): c["name"] for c in data for img in c.get("card_images", [{"id": c["id"]}])},
             }
             DB_CACHE.write_text(json.dumps(db), encoding="utf-8")
@@ -121,7 +122,7 @@ def find_set(name: str, items) -> tuple[str, str]:
         return "", ""
     printed = [m.group(0) for it in items for m in SET_CODE_RE.finditer(it[0].upper().replace(" ", ""))]
 
-    by_norm = {_norm_code(code): set_name for code, set_name in sets}
+    by_norm = {_norm_code(code): set_name for code, set_name, *_ in sets}
     for code in printed:
         if _norm_code(code) in by_norm:
             return by_norm[_norm_code(code)], code
@@ -131,7 +132,7 @@ def find_set(name: str, items) -> tuple[str, str]:
         if hit:
             return by_norm[hit[0]], code
     # No readable code: only safe to guess if the card was printed in a single set.
-    if len({s for _, s in sets}) == 1:
+    if len({s[1] for s in sets}) == 1:
         return sets[0][1], ""
     return "", ""
 
@@ -145,9 +146,23 @@ def _code_index() -> dict[str, list[tuple[str, str]]]:
     if _by_code is None:
         _by_code = {}
         for name, sets in _db.items():
-            for code, set_name in sets:
+            for code, set_name, *_ in sets:
                 _by_code.setdefault(_norm_code(code), []).append((name, set_name))
     return _by_code
+
+
+def rarities_for(name: str, set_code: str) -> list[str]:
+    """YGOPRODeck's rarities for this card under this set code (any print language), e.g.
+    ["Prismatic Secret Rare"]. Empty when unknown or the database isn't loaded yet."""
+    if _db is None or not name or not set_code:
+        return []
+    want = _norm_code(set_code)
+    out = []
+    for code, _set_name, *rest in _db.get(name, []):
+        rarity = rest[0] if rest else ""
+        if rarity and _norm_code(code) == want and rarity not in out:
+            out.append(rarity)
+    return out
 
 
 def cards_from_code(items) -> list[tuple[str, str, str]]:

@@ -5,6 +5,7 @@ extracts photos (the app's scanner does that); it only reads names.csv.
 """
 from __future__ import annotations
 
+import dataclasses
 import random
 import threading
 import time
@@ -33,7 +34,8 @@ class Settings:
 
 class Engine:
     def __init__(self, settings: Settings, log=print, lister_factory=platforms.get):
-        self.s = settings
+        self.settings = settings  # shared with the UI; each run works on a copy taken at Start
+        self.s = dataclasses.replace(settings)
         self.log = log
         self.lister_factory = lister_factory
         self.stop_event = threading.Event()
@@ -50,14 +52,23 @@ class Engine:
         return self._done, self._total
 
     # -- control ---------------------------------------------------------------
-    def start(self) -> None:
+    def start(self) -> str:
+        """Start one run. Returns "" or the reason it can't start."""
         if self.thread and self.thread.is_alive():
-            return
+            return ""
+        try:
+            cards.load_done()
+        except cards.DoneFileError as e:
+            self.log(str(e))
+            self.status = "error"
+            return str(e)
+        self.s = dataclasses.replace(self.settings)  # settings changed during the run apply to the next one
         self.stop_event.clear()
         self._done = self._total = 0
         self.status = "connecting"
         self.thread = threading.Thread(target=self._run_safe, daemon=True)
         self.thread.start()
+        return ""
 
     def stop(self) -> None:
         if self.thread and self.thread.is_alive():
@@ -121,7 +132,7 @@ class Engine:
             return
         self.status = "running"
         self.log(f"Listing {len(todo)} card(s) on {s.platform}.")
-        listed = failed = 0
+        listed = failed = to_check = 0
         last_post = 0.0
         try:
             for image in todo:
@@ -145,6 +156,12 @@ class Engine:
                 name = row["name"].strip()
                 try:
                     lister.post(row)
+                except platforms.MaybePosted as e:
+                    # Never retried automatically: posting it again could make a duplicate live listing.
+                    cards.mark_check(s.platform, image)
+                    to_check += 1
+                    self.log(f"  {name} ... MAYBE LISTED: {e}")
+                    self.log(f"     check {s.platform} and confirm it on the card ('It's listed' / 'Not listed')")
                 except (Exception, SystemExit) as e:
                     self.log(f"  {name} ... FAILED: {e}")
                     failed += 1
@@ -164,7 +181,7 @@ class Engine:
                 lister.close()
             except Exception:
                 pass
-        self.log(f"Done: {listed} listed, {failed} failed.")
+        self.log(f"Done: {listed} listed, {failed} failed" + (f", {to_check} to check." if to_check else "."))
 
 
 # -- names.csv helpers for the app --------------------------------------------

@@ -81,9 +81,10 @@ def ensure_fresh(now: datetime | None = None, fetch=requests.get) -> date | None
         return DATA_DATE
     try:
         _download(fetch)
-        _loaded_date = None
         (PRICE_DIR / STAMP).write_text(today.isoformat(), encoding="utf-8")
+        # DATA_DATE first: a reader in between then reloads the new files instead of keeping the old ones.
         DATA_DATE = today
+        _loaded_date = None
     except Exception:
         DATA_DATE = stamp if stamp and _have_files() else None
     return DATA_DATE

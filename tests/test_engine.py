@@ -146,3 +146,54 @@ def test_engine_status_resets_after_error(env):
     write([])
     run(eng)
     assert eng.status == "stopped"
+
+
+def test_maybe_posted_is_never_requeued(env):
+    import platforms
+    write, make, run, logs = env
+    write([card("a.jpg"), card("b.jpg")])
+    lister = FakeLister()
+    real_post = lister.post
+
+    def post(row):
+        if row["image"] == "a.jpg":
+            raise platforms.MaybePosted("page did not move on")
+        real_post(row)
+    lister.post = post
+    eng = make(lister)
+    run(eng)
+    done = cards.load_done()
+    assert done["check:vinted"] == ["a.jpg"] and done["vinted"] == ["b.jpg"]
+    assert "a.jpg" not in eng.fails  # not a failure that Retry/Start would post again
+    assert any("MAYBE LISTED: page did not move on" in l for l in logs)
+    assert logs[-1] == "Done: 1 listed, 0 failed, 1 to check."
+    assert cards.state(card("a.jpg"), "vinted", done) == "check listing"
+    run(eng)  # next Start: nothing queued, nothing posted again
+    assert lister.posted == ["b.jpg"] and logs[-1] == "Nothing queued."
+
+
+def test_damaged_history_refuses_to_start(env):
+    write, make, run, logs = env
+    write([card("a.jpg")])
+    cards.DONE_FILE.write_text("{broken")
+    lister = FakeLister()
+    eng = make(lister)
+    msg = eng.start()
+    assert msg.startswith("History file is damaged") and str(cards.DONE_FILE) in msg
+    assert eng.thread is None and not lister.opened and eng.status == "error"
+    assert logs == [msg]
+
+
+def test_run_uses_settings_snapshot(env):
+    write, make, run, logs = env
+    write([card("a.jpg"), card("b.jpg")])
+    eng = None
+
+    def switch_platform(row):
+        eng.settings.platform = "cardmarket"  # the UI changes the shared settings mid-run
+    lister = FakeLister(on_post=switch_platform)
+    eng = make(lister)
+    run(eng)
+    done = cards.load_done()
+    assert done["vinted"] == ["a.jpg", "b.jpg"] and done["cardmarket"] == []
+    assert eng.s.platform == "vinted"

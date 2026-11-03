@@ -9,6 +9,7 @@ import re
 import requests
 
 import cards
+from platforms import MaybePosted
 
 API = "https://api.cardtrader.com/api/v2"
 # Our condition names -> CardTrader's.
@@ -79,6 +80,15 @@ def build_properties(editable: list[dict], row: dict) -> dict:
 def _blueprint_blob(bp: dict) -> str:
     return _norm(" ".join(str(v) for v in (bp.get("fixed_properties") or {}).values())
                  + " " + str(bp.get("collector_number", "")))
+
+
+def _never_sent(e: requests.RequestException) -> bool:
+    """True when the request certainly didn't reach CardTrader (no connection could be made)."""
+    if isinstance(e, requests.ConnectTimeout):
+        return True
+    from urllib3.exceptions import NewConnectionError
+    reason = getattr(e.args[0], "reason", e.args[0]) if e.args else None
+    return isinstance(e, requests.ConnectionError) and isinstance(reason, NewConnectionError)
 
 
 class CardTraderLister:
@@ -171,7 +181,14 @@ class CardTraderLister:
         }
         try:
             r = self.session.post(f"{API}/products", json=payload, timeout=60)
-        except requests.RequestException:
-            raise RuntimeError("Couldn't reach CardTrader - check your connection.") from None
+        except requests.RequestException as e:
+            if _never_sent(e):
+                raise RuntimeError("Couldn't reach CardTrader - check your connection.") from None
+            # sent, but no (complete) answer: it may have been created
+            raise MaybePosted("No answer from CardTrader after sending the listing - check your CardTrader "
+                              "inventory.") from None
+        if r.status_code >= 500:
+            raise MaybePosted(f"CardTrader had a server error (HTTP {r.status_code}) after receiving the listing "
+                              "- check your CardTrader inventory.")
         if r.status_code >= 400:
             raise RuntimeError(f"CardTrader refused the listing (HTTP {r.status_code}): {r.text[:200]}")

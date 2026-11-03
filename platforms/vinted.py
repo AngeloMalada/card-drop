@@ -5,6 +5,7 @@ import re
 from pathlib import Path
 
 import cards
+from platforms import MaybePosted
 from platforms.browser import BrowserLister, first_of, pause, human_type
 
 DEFAULT_SITE = "https://www.vinted.hr"
@@ -232,7 +233,9 @@ def make_listing(page, site: str, image: str, name: str, description: str, price
     try:
         page.wait_for_url(lambda u: u != start_url and "/items/new" not in u, timeout=20000)
     except Exception:
-        raise RuntimeError(f"Clicked '{label}' but the page did not move on - check the Chrome window for a validation error.")
+        # The click went through, so the item may be live (a slow page) - never retried automatically.
+        raise MaybePosted(f"Clicked '{label}' but the page did not move on - check the Chrome window "
+                          "and your Vinted items.") from None
 
 
 def make_draft(page, site, image, name, description, price, condition) -> None:

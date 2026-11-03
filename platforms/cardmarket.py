@@ -4,6 +4,7 @@ from __future__ import annotations
 import re
 
 import cards
+from platforms import MaybePosted
 from platforms.browser import BrowserLister, human_type, pause
 
 PRODUCT_URL = "https://www.cardmarket.com/en/YuGiOh/Products?idProduct={id}"
@@ -22,6 +23,10 @@ SEL = {
     # Product page resolved when the URL is a singles page and the sell form is present.
     "product_path": "/products/singles/",
     "result_link": 'a[href*="/Products/Singles/"]',
+    # VERIFY LIVE: where a product page exposes its idProduct (hidden form fields, else one distinct id
+    # in the page data).
+    "product_id_inputs": ['input[name="idProduct"]', 'input[name="id_product"]'],
+    "product_id_pattern": r"[\"']?idProduct[\"']?\s*[:=]\s*[\"']?(\d+)",
 }
 
 
@@ -30,7 +35,11 @@ def _on_product_page(page) -> bool:
 
 
 def _open_product_via_search(page, row: dict) -> None:
-    """Fallback when the idProduct redirect doesn't resolve: search by name, open the matching expansion."""
+    """Fallback when the idProduct redirect doesn't resolve: search by name, open the matching expansion.
+
+    Only when exactly one result matches the name and expansion, and the page it opens is the product
+    the card was priced with - otherwise the card would be listed at a guessed printing.
+    """
     from urllib.parse import quote_plus
     name = row["name"].strip()
     page.goto(SEARCH_URL.format(q=quote_plus(name)), wait_until="domcontentloaded")
@@ -38,6 +47,7 @@ def _open_product_via_search(page, row: dict) -> None:
     links = page.locator(SEL["result_link"])
     expansion = (row.get("set_name") or "").strip().lower()
     code = (row.get("set_code") or "").split("-")[0].strip().lower()
+    hits = {}  # href -> link (a result can be linked twice, e.g. image and title)
     for i in range(links.count()):
         link = links.nth(i)
         href = (link.get_attribute("href") or "").lower()
@@ -45,11 +55,38 @@ def _open_product_via_search(page, row: dict) -> None:
         if name.lower() not in text and name.lower().replace(" ", "-") not in href:
             continue
         if (expansion and expansion.replace(" ", "-") in href) or (code and f"/{code}" in href):
-            link.click()
-            page.wait_for_load_state("domcontentloaded")
-            pause(page, 1.5, 3)
-            return
-    raise RuntimeError(f"Couldn't find '{name}' ({row.get('set_name') or 'no set'}) on Cardmarket search.")
+            hits.setdefault(href.split("?")[0], link)
+    if len(hits) != 1:
+        found = "no result" if not hits else f"{len(hits)} results"
+        raise RuntimeError(f"Cardmarket search for '{name}' ({row.get('set_name') or 'no set'}) gave {found} "
+                           "matching the set - list this one by hand.")
+    link = next(iter(hits.values()))
+    link.click()
+    page.wait_for_load_state("domcontentloaded")
+    pause(page, 1.5, 3)
+    want = str(row.get("id_product") or "").strip()
+    got = _page_product_id(page)
+    if got is None:
+        raise RuntimeError(f"Opened '{name}' from Cardmarket search but couldn't confirm it is product {want} "
+                           "- list this one by hand.")
+    if got != want:
+        raise RuntimeError(f"Cardmarket search opened product {got}, not {want} (another printing) "
+                           "- list this one by hand.")
+
+
+def _page_product_id(page) -> str | None:
+    """The idProduct of the product page that is open, from its URL or page data; None if not found."""
+    m = re.search(r"[?&]idProduct=(\d+)", page.url, re.I)
+    if m:
+        return m.group(1)
+    for sel in SEL["product_id_inputs"]:
+        loc = page.locator(sel).first
+        if loc.count():
+            val = (loc.get_attribute("value") or "").strip()
+            if val.isdigit():
+                return val
+    ids = set(re.findall(SEL["product_id_pattern"], page.content()))
+    return ids.pop() if len(ids) == 1 else None
 
 
 class CardmarketLister(BrowserLister):
@@ -99,4 +136,6 @@ class CardmarketLister(BrowserLister):
                 return
             except Exception:
                 continue
-        raise RuntimeError("Submitted the Cardmarket form but saw no success message - check the Chrome window.")
+        # The form was sent, so the offer may be up - never retried automatically.
+        raise MaybePosted("Submitted the Cardmarket form but saw no success message - check the Chrome window "
+                          "and your Cardmarket stock.")
