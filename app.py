@@ -17,6 +17,7 @@ from pathlib import Path
 import webview
 from webview.dom import DOMEventHandler
 
+import card_names
 import cards
 import paths
 import pricing
@@ -113,6 +114,8 @@ class Api:
 
     def __init__(self, log: Log, background: bool = True):
         self._log = log
+        if paths.MIGRATION_NOTICE:
+            log.add(paths.MIGRATION_NOTICE)
         raw = _read_settings_file()
         self._settings = load_settings(log.add)
         self._cardmarket_ack = bool(raw.get("cardmarket_ack"))
@@ -159,9 +162,9 @@ class Api:
         today = date.today()
         retry = self._prices_date != today and time.time() - self._prices_checked > 3600
         if self._prices_checked_day != today or retry:
-            self.refresh_prices()
+            self._refresh_prices()
 
-    def refresh_prices(self, now=None) -> date | None:
+    def _refresh_prices(self, now=None) -> date | None:
         """Download today's price data if needed, log its date, and re-price the cards when it changed."""
         self._prices_checked = time.time()
         self._prices_checked_day = now.date() if now else date.today()
@@ -223,7 +226,10 @@ class Api:
         with CSV_LOCK:
             rows = v.read_csv() if v.NAMES_CSV.exists() else []
             candidates = {r["image"]: self._candidates_for(r) for r in rows if r.get("match") in ("pick", "none")}
-        done = cards.load_done()
+        try:
+            done, history_error = cards.load_done(), ""
+        except cards.DoneFileError as e:  # Start refuses to run; the page shows the message
+            done, history_error = {}, str(e)
         known = {r["image"] for r in rows}
         out = []
         queued_count, queued_total = 0, 0.0
@@ -234,7 +240,7 @@ class Api:
             st = cards.state(r, platform, done)
             if img == self._engine.current:
                 st = "posting"
-            elif st not in ("listed", "skipped") and self._engine.fails.get(img, 0) >= 2:
+            elif st not in ("listed", "skipped", "check listing") and self._engine.fails.get(img, 0) >= 2:
                 st = "failed"
             eff = cards.effective_price(r, platform)
             if st == "queued":
@@ -250,6 +256,9 @@ class Api:
                         "first_edition": r.get("first_edition") == "1", "match": match,
                         "id_product": r.get("id_product", ""),
                         "candidates": candidates.get(img, []),
+                        # rarities only once the scanner has loaded the card database (never downloads here)
+                        "rarities": card_names.rarities_for(r.get("name", ""), r.get("set_code", ""))
+                        if match == "pick" else [],
                         "mtime": Path(img).stat().st_mtime})
         pending = [{"id": str(p.resolve()), "file": p.name} for p in v.find_images(folder)
                    if str(p.resolve()) not in known] if folder.exists() else []
@@ -261,6 +270,7 @@ class Api:
             "queued_count": queued_count,
             "queued_total": round(queued_total, 2),
             "prices_date": pricing.DATA_DATE.isoformat() if pricing.DATA_DATE else None,
+            "history_error": history_error,
             "log": self._log.since(log_since),
             "settings": self._public_settings(),
             "update": {**self._update, "progress": self._update_progress,
@@ -385,6 +395,11 @@ class Api:
         paths.SETTINGS.write_text(json.dumps(data, indent=1), encoding="utf-8")
 
     def save_settings(self, data: dict) -> dict:
+        """Save the settings form. While a run is going its platform can't change (the reply's "message" says so)."""
+        message = ""
+        if self._engine.running() and data.get("platform") not in (None, "", self._settings.platform):
+            data = {k: val for k, val in data.items() if k != "platform"}
+            message = "Stop listing before changing the platform."
         allowed = {"site": SITE_URLS, "platform": {p for p, _ in PLATFORMS},
                    "language": LANGUAGES, "condition": CONDITIONS}
         for k in ("folder", "platform", "site", "language", "condition", "delay", "cardtrader_token"):
@@ -402,10 +417,14 @@ class Api:
             self._cardmarket_ack = True
         Path(self._settings.folder).mkdir(parents=True, exist_ok=True)
         self._write_settings()
-        return self._public_settings()
+        out = self._public_settings()
+        if message:
+            out["message"] = message
+        return out
 
-    def start(self) -> None:
-        self._engine.start()
+    def start(self) -> str:
+        """Returns "" or why listing can't start (e.g. a damaged history file)."""
+        return self._engine.start()
 
     def stop(self) -> None:
         self._engine.stop()
@@ -484,6 +503,16 @@ class Api:
     def unskip(self, image: str) -> None:
         update_row(image, check="ok")
 
+    def confirm_listed(self, image: str) -> None:
+        """'It's listed': a card whose post may have gone through is live - record it as listed."""
+        cards.mark_done(self._settings.platform, image)
+        self._engine.fails.pop(image, None)
+
+    def not_listed(self, image: str) -> None:
+        """'Not listed - retry': it didn't go through, so queue it again."""
+        cards.unmark_check(self._settings.platform, image)
+        self._engine.fails.pop(image, None)
+
     def retry(self, image: str) -> None:
         self._engine.fails.pop(image, None)
         cards.unmark_done(self._settings.platform, image)  # "list again"
@@ -503,7 +532,7 @@ class Api:
         import card_names as c
         c._load_db()
         seen, out = set(), []
-        for code, set_name in c._db.get(name, []):
+        for code, set_name, *_ in c._db.get(name, []):
             if code not in seen:
                 seen.add(code)
                 out.append([code, set_name])

@@ -211,7 +211,7 @@ def test_refresh_prices_reprices_on_new_date(env, monkeypatch):
     api.set_price(manual, "5")
     monkeypatch.setitem(PRICES, 7, (3.0, "1-day avg"))
     monkeypatch.setattr(pricing, "ensure_fresh", lambda now=None: date(2026, 11, 4))
-    assert api.refresh_prices(datetime(2026, 11, 4, 9)) == date(2026, 11, 4)
+    assert api._refresh_prices(datetime(2026, 11, 4, 9)) == date(2026, 11, 4)
     assert env.row(img)["price"] == "3.00"
     assert env.row(manual)["price"] == "5.00"
     assert "Prices from 2026-11-04" in logged(log)
@@ -230,11 +230,11 @@ def test_failed_reprice_is_retried(env, monkeypatch):
         real_write(rows)
     monkeypatch.setattr(v, "write_csv", flaky_write)
     with pytest.raises(OSError):
-        api.refresh_prices(datetime(2026, 11, 4, 9))
+        api._refresh_prices(datetime(2026, 11, 4, 9))
     assert api._prices_date is None  # not marked as re-priced
     assert env.row(img)["price"] == "2.50"
     fail[0] = False  # the next refresh re-prices
-    api.refresh_prices(datetime(2026, 11, 4, 9))
+    api._refresh_prices(datetime(2026, 11, 4, 9))
     assert api._prices_date == date(2026, 11, 4)
     assert env.row(img)["price"] == "3.00"
 
@@ -242,5 +242,95 @@ def test_failed_reprice_is_retried(env, monkeypatch):
 def test_refresh_prices_failure_logs_old_date(env, monkeypatch):
     api, log = env.make()
     monkeypatch.setattr(pricing, "ensure_fresh", lambda now=None: date(2026, 11, 2))
-    api.refresh_prices(datetime(2026, 11, 4, 9))
+    api._refresh_prices(datetime(2026, 11, 4, 9))
     assert "Price download failed - using 2026-11-02" in logged(log)
+
+
+def test_check_listing_actions(env):
+    api, _ = env.make()
+    img = env.add("a.jpg")
+    cards.mark_check("vinted", img)
+    assert card(api, img)["state"] == "check listing"
+    api.not_listed(img)  # "Not listed - retry": queued again
+    assert card(api, img)["state"] == "queued"
+    cards.mark_check("vinted", img)
+    api.confirm_listed(img)  # "It's listed"
+    assert card(api, img)["state"] == "listed"
+    assert cards.load_done()["check:vinted"] == []
+
+
+def test_check_listing_not_shown_as_failed(env):
+    api, _ = env.make()
+    img = env.add("a.jpg")
+    cards.mark_check("vinted", img)
+    api._engine.fails[img] = 2
+    assert card(api, img)["state"] == "check listing"
+
+
+def test_damaged_history_shown_and_start_refused(env):
+    api, _ = env.make()
+    img = env.add("a.jpg")
+    assert api.get_state()["history_error"] == ""
+    cards.DONE_FILE.write_text("not json")
+    st = api.get_state()
+    assert st["history_error"].startswith("History file is damaged") and card(api, img)["state"] == "queued"
+    assert api.start().startswith("History file is damaged")
+    assert not api._engine.running() and st["engine"] in ("stopped", "error")
+    assert api.get_state()["engine"] == "error"
+
+
+def test_pick_cards_get_rarities(env, monkeypatch):
+    import card_names
+    monkeypatch.setattr(card_names, "_db", {"Pot of Greed": [["MP25-EN050", "Mega-Pack", "Prismatic Secret Rare"],
+                                                             ["MP25-EN050", "Mega-Pack", "Quarter Century Secret Rare"],
+                                                             ["LOB-EN119", "Legend of Blue Eyes", "Rare"]]})
+    api, _ = env.make()
+    pick = env.add("a.jpg", name="Pot of Greed", set_code="MP25-DE050")
+    ok = env.add("b.jpg")
+    assert card(api, pick)["rarities"] == ["Prismatic Secret Rare", "Quarter Century Secret Rare"]
+    assert card(api, ok)["rarities"] == []
+
+
+def test_rarities_empty_until_db_loaded(env, monkeypatch):
+    import card_names
+    monkeypatch.setattr(card_names, "_db", None)
+    api, _ = env.make()
+    pick = env.add("a.jpg", name="Pot of Greed", set_code="MP25-EN050")
+    assert card(api, pick)["rarities"] == []
+
+
+def test_platform_locked_while_running(env, monkeypatch):
+    api, _ = env.make()
+    monkeypatch.setattr(api._engine, "running", lambda: True)
+    out = api.save_settings({"platform": "cardtrader", "delay": 30})
+    assert out["platform"] == "vinted" and out["delay"] == 30.0
+    assert out["message"] == "Stop listing before changing the platform."
+    assert "message" not in api.save_settings({"platform": "vinted"})
+
+
+def test_migration_notice_logged(env, monkeypatch):
+    monkeypatch.setattr(paths, "MIGRATION_NOTICE", "Couldn't move your data to CardDrop folder: locked — using the old folder")
+    _, log = env.make()
+    assert paths.MIGRATION_NOTICE in logged(log)
+
+
+def test_cardmarket_card_without_product(env):
+    api, _ = env.make(platform="cardmarket")
+    img = env.add("a.jpg", name="Unknown")
+    api.set_price(img, "2")
+    assert card(api, img)["state"] == "no product"
+    api.save_settings({"platform": "vinted"})
+    assert card(api, img)["state"] == "queued"
+
+
+def test_refresh_prices_not_exposed_to_page(env):
+    api, _ = env.make()
+    assert not hasattr(api, "refresh_prices")
+
+
+def test_sets_for_with_rarity_entries(env, monkeypatch):
+    import card_names
+    monkeypatch.setattr(card_names, "_db", {"Pot of Greed": [["MP25-EN050", "Mega-Pack", "Prismatic Secret Rare"],
+                                                             ["MP25-EN050", "Mega-Pack", "Quarter Century Secret Rare"]]})
+    api, _ = env.make()
+    assert api.sets_for("Pot of Greed") == [["MP25-EN050", "Mega-Pack"]]

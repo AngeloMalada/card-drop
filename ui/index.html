@@ -144,7 +144,8 @@
   }
   .tab[data-f="review"] .count.has { background: var(--warn-soft); color: var(--warn); }
   .tab[data-f="failed"] .count.has { background: var(--bad-soft); color: var(--bad); }
-  .tab[data-f="pick-version"] .count.has, .tab[data-f="no-price"] .count.has { background: var(--warn-soft); color: var(--warn); }
+  .tab[data-f="pick-version"] .count.has, .tab[data-f="no-price"] .count.has, .tab[data-f="no-product"] .count.has { background: var(--warn-soft); color: var(--warn); }
+  .tab[data-f="check-listing"] .count.has { background: var(--bad-soft); color: var(--bad); }
 
   /* ---------- card grid ---------- */
   .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 16px; }
@@ -155,8 +156,8 @@
   }
   @keyframes rise { from { opacity: 0; transform: translateY(6px); } }
   .tile:hover { border-color: var(--border-strong); transform: translateY(-2px); box-shadow: var(--shadow); }
-  .tile[data-status="review"], .tile[data-status="pick-version"], .tile[data-status="no-price"] { border-color: rgba(245,166,35,.45); }
-  .tile[data-status="failed"] { border-color: rgba(240,97,109,.45); }
+  .tile[data-status="review"], .tile[data-status="pick-version"], .tile[data-status="no-price"], .tile[data-status="no-product"] { border-color: rgba(245,166,35,.45); }
+  .tile[data-status="failed"], .tile[data-status="check-listing"] { border-color: rgba(240,97,109,.45); }
   .tile[data-status="posting"] { border-color: rgba(226,178,79,.6); }
   .tile[data-status="skipped"] .thumb img { filter: grayscale(1) brightness(.6); }
   .thumb { aspect-ratio: 3 / 4; background: var(--surface-2); position: relative; overflow: hidden; cursor: zoom-in; }
@@ -175,7 +176,7 @@
   }
   .badge svg { width: 13px; height: 13px; }
   .b-review { color: var(--warn); } .b-queued { color: var(--info); } .b-posting { color: var(--gold); }
-  .b-pick-version, .b-no-price { color: var(--warn); }
+  .b-pick-version, .b-no-price, .b-no-product { color: var(--warn); } .b-check-listing { color: var(--bad); }
   .b-listed { color: var(--ok); } .b-failed { color: var(--bad); } .b-skipped { color: var(--muted); } .b-reading { color: var(--muted); }
   .spin { animation: spin 1s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
@@ -230,6 +231,8 @@
   .cand span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .cand b { flex: none; font-weight: 650; }
   .cand-label { font-size: 11px; color: var(--muted); }
+  .rarity { font-size: 11px; color: var(--text); background: var(--surface-2); border-radius: 7px; padding: 4px 8px; }
+  .rarity .code { margin-right: 2px; }
   .tile-actions { display: flex; gap: 6px; margin-top: auto; padding-top: 4px; }
   .tile-actions .btn { flex: 1; }
 
@@ -335,6 +338,13 @@
   .queued-sum { color: var(--muted); font-size: 12.5px; white-space: nowrap; }
   .queued-sum b { color: var(--text); font-weight: 650; }
 
+  /* ---------- history error banner ---------- */
+  .history-err {
+    display: none; align-items: center; gap: 10px; padding: 10px 22px; font-size: 13px; color: var(--bad);
+    background: var(--bad-soft); border-bottom: 1px solid rgba(240,97,109,.45); overflow-wrap: anywhere;
+  }
+  .history-err.on { display: flex; }
+
   /* ---------- update banner ---------- */
   .update {
     display: none; align-items: center; gap: 12px; padding: 10px 22px; font-size: 13px;
@@ -383,6 +393,10 @@
       <span>Start listing</span>
     </button>
   </header>
+  <div class="history-err" id="historyErr" role="alert">
+    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" style="flex:none"><path d="M12 8v5m0 3.5v.01"/><circle cx="12" cy="12" r="9.5"/></svg>
+    <span><b>Listing is paused.</b> <span id="historyErrText"></span></span>
+  </div>
   <div class="update" id="update" role="status">
     <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="var(--gold)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11m0 0-4-4m4 4 4-4"/><path d="M5 20h14"/></svg>
     <span id="updText"></span>
@@ -560,6 +574,8 @@ const ICON = {
   review: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 8v5m0 3.5v.01"/><circle cx="12" cy="12" r="9.5"/></svg>',
   "pick-version": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M9 6h11M9 12h11M9 18h11"/><path d="M4 6h.01M4 12h.01M4 18h.01"/></svg>',
   "no-price": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 8v5m0 3.5v.01"/><circle cx="12" cy="12" r="9.5"/></svg>',
+  "no-product": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 8v5m0 3.5v.01"/><circle cx="12" cy="12" r="9.5"/></svg>',
+  "check-listing": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>',
   queued: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><circle cx="12" cy="12" r="9.5"/><path d="M12 7v5l3 2"/></svg>',
   posting: '<svg class="spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M21 12a9 9 0 1 1-6.2-8.56"/></svg>',
   reading: '<svg class="spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M21 12a9 9 0 1 1-6.2-8.56"/></svg>',
@@ -573,10 +589,12 @@ const ICON = {
   play: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13a1 1 0 0 0 1.5.86l10.5-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5Z"/></svg>',
   stop: '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>',
 };
-const LABEL = { review: "Needs review", "pick-version": "Pick version", "no-price": "No price", queued: "Queued",
-                posting: "Listing…", listed: "Listed", failed: "Failed", skipped: "Skipped", reading: "Reading…" };
+const LABEL = { review: "Needs review", "pick-version": "Pick version", "no-price": "No price", "no-product": "No product",
+                queued: "Queued", posting: "Listing…", listed: "Listed", "check-listing": "Check listing", failed: "Failed",
+                skipped: "Skipped", reading: "Reading…" };
 const FILTERS = [["all", "All"], ["review", "Needs review"], ["pick-version", "Pick version"], ["no-price", "No price"],
-                 ["queued", "Queued"], ["listed", "Listed"], ["failed", "Failed"], ["skipped", "Skipped"]];
+                 ["no-product", "No product"], ["queued", "Queued"], ["listed", "Listed"], ["check-listing", "Check listing"],
+                 ["failed", "Failed"], ["skipped", "Skipped"]];
 const ALWAYS_SHOWN = ["all", "review", "pick-version", "no-price", "queued", "listed"];
 const PLATFORM_NAME = { vinted: "Vinted", cardmarket: "Cardmarket", cardtrader: "CardTrader" };
 
@@ -605,6 +623,7 @@ async function refresh(first) {
   renderEngine(s.engine);
   renderSummary();
   renderUpdate(s.update);
+  renderHistoryError(s.history_error);
   renderLog(s.log);
   renderFilters();
   renderGrid();
@@ -644,10 +663,16 @@ function renderEngine(e) {
   const running = e === "running" || e === "connecting";
   const n = state.queued_count || 0;
   btn.className = "btn btn-lg " + (running ? "" : "btn-primary");
-  btn.disabled = e === "stopping" || (!running && n === 0);
+  btn.disabled = e === "stopping" || (!running && (n === 0 || !!state.history_error));
   btn.innerHTML = running ? `${ICON.stop}<span>Stop</span>` : `${ICON.play}<span>${e === "error" ? "Try again" : "Start listing"} (${n})</span>`;
-  btn.title = !running && n === 0 ? "No cards are queued with a price" : "";
+  btn.title = !running && state.history_error ? "The history file is damaged - see the message above"
+    : !running && n === 0 ? "No cards are queued with a price" : "";
   $("#platform").disabled = running || e === "stopping";
+}
+
+function renderHistoryError(msg) {
+  $("#historyErr").classList.toggle("on", !!msg);
+  $("#historyErrText").textContent = msg || "";
 }
 
 function renderSummary() {
@@ -662,7 +687,8 @@ function renderLog(lines) {
   for (const [n, t, msg] of lines) {
     logN = n;
     const cls = /\.\.\. listed|Connected|^Prices from/.test(msg) ? "l-ok"
-      : /HELD|CHECK|locked|doesn't use euros|Price download failed/.test(msg) ? "l-warn"
+      : /MAYBE LISTED|damaged|Couldn't move/.test(msg) ? "l-bad"
+      : /HELD|CHECK|locked|doesn't use euros|Price download failed|check \w+ and confirm/.test(msg) ? "l-warn"
       : /FAILED|[Ee]rror|Could not|giving up|failed:/.test(msg) ? "l-bad" : "";
     log.insertAdjacentHTML("beforeend", `<div class="${cls}"><time>${t}</time>${esc(msg.trim())}</div>`);
   }
@@ -694,7 +720,8 @@ function matches(c) {
 
 function tileKey(c) {
   return [c.status, c.name, c.set_name, c.set_code, c.check, c.price, c.effective_price, c.price_source, c.price_manual,
-          c.language, c.condition, c.first_edition, (c.candidates || []).map(x => `${x.id_product}:${x.price}`).join(",")].join("|");
+          c.language, c.condition, c.first_edition, (c.candidates || []).map(x => `${x.id_product}:${x.price}`).join(","),
+          (c.rarities || []).join(",")].join("|");
 }
 
 function renderGrid() {
@@ -720,6 +747,7 @@ function renderGrid() {
       "pick-version": "<h3>Nothing to pick</h3>Every card matched one Cardmarket product.",
       "no-price": "<h3>Every card has a price</h3>",
       listed: "<h3>Nothing listed yet</h3>Check the prices, then press <b>Start listing</b>.", failed: "<h3>No failures</h3>",
+      "no-product": "<h3>Every card has a Cardmarket product</h3>", "check-listing": "<h3>Nothing to check</h3>",
       queued: "<h3>Queue is empty</h3>Cards with a price show up here.", skipped: "<h3>No skipped cards</h3>" }[filter] || "";
   }
 }
@@ -746,16 +774,21 @@ function buildTile(c) {
   }
   if (c.status === "pick-version") note = `<div class="note">Several printings match — pick yours.</div>`;
   if (c.status === "no-price") note = `<div class="note">${cands.length ? "No Cardmarket match — pick the product or type a price." : "No Cardmarket price — type one."}</div>`;
+  if (c.status === "no-product") note = `<div class="note">Cardmarket lists on a product page — pick the product${cands.length ? "" : " (none found: edit the name or set)"}.</div>`;
   if (c.status === "failed") note = `<div class="note bad">Couldn't list this card twice. Check Activity, then retry.</div>`;
+  if (c.status === "check-listing") note = `<div class="note bad">Posting failed after it was sent — it may already be live on ${esc(PLATFORM_NAME[state.settings.platform] || "the site")}. Check, then tell CardDrop.</div>`;
   let pickList = "";
-  if ((c.status === "pick-version" || c.status === "no-price") && cands.length) {
-    pickList = `<div class="cand-label">${c.status === "pick-version" ? "Pick the version:" : "Cardmarket products:"}</div><div class="cands">` +
+  if (["pick-version", "no-price", "no-product"].includes(c.status) && cands.length) {
+    const rar = c.rarities || [];
+    pickList = (rar.length && c.set_code ? `<div class="rarity">Your card (<span class="code">${esc(c.set_code)}</span>): ${esc(rar.join(", "))}</div>` : "") +
+      `<div class="cand-label">${c.status === "pick-version" ? "Pick the version:" : "Cardmarket products:"}</div><div class="cands">` +
       cands.map(x => `<button class="cand" data-a="pick" data-pid="${x.id_product}" title="${esc(x.expansion)}${x.source ? " · " + esc(x.source) : ""}">
         <span>${esc(x.expansion || "Unknown set")}</span><b>${x.price != null ? eur(x.price) : "no price"}</b></button>`).join("") + `</div>`;
   }
   let actions = "";
   if (c.status === "review") actions = `<button class="btn btn-sm" data-a="edit">${ICON.edit}Edit</button><button class="btn btn-sm btn-ok" data-a="approve">${ICON.check}Approve</button>`;
   else if (c.status === "failed") actions = `<button class="btn btn-sm" data-a="edit">${ICON.edit}Edit</button><button class="btn btn-sm" data-a="retry">${ICON.retry}Retry</button>`;
+  else if (c.status === "check-listing") actions = `<button class="btn btn-sm btn-ok" data-a="confirm-listed">${ICON.check}It's listed</button><button class="btn btn-sm" data-a="not-listed">${ICON.retry}Not listed — retry</button>`;
   else if (c.status === "skipped") actions = `<button class="btn btn-sm" data-a="unskip">Restore</button>`;
   const menu = c.status === "reading" || c.status === "posting" ? "" : `<div class="tile-menu">
       ${c.status === "listed" ? `<button class="icon-btn" title="List again" data-a="retry">${ICON.retry}</button>` : `<button class="icon-btn" title="Edit" data-a="edit">${ICON.edit}</button>`}
@@ -805,6 +838,8 @@ $("#grid").addEventListener("click", async e => {
   if (a === "skip") { await api.skip(id); toast("Card skipped"); }
   if (a === "unskip") { await api.unskip(id); }
   if (a === "retry") { await api.retry(id); toast(c.status === "listed" ? "Queued to list again" : "Will retry"); }
+  if (a === "confirm-listed") { await api.confirm_listed(id); toast(`Marked ${c.name} as listed`); }
+  if (a === "not-listed") { await api.not_listed(id); toast("Queued to list again"); }
   if (a === "pick") {
     const err = await api.pick_product(id, +b.dataset.pid);
     toast(err || "Version picked", err ? "warn" : undefined);
@@ -950,7 +985,9 @@ $("#runBtn").onclick = async () => {
     if (st.platform === "cardtrader" && !st.cardtrader_token_set && !$("#token").value.trim()) {
       $("#token").focus(); return toast("Paste your CardTrader API token first", "warn");
     }
-    await saveSettings(); await api.start();
+    await saveSettings();
+    const err = await api.start();
+    if (err) toast(err, "warn");
   }
   refresh();
 };
@@ -977,6 +1014,7 @@ function settingsForm() {
 async function saveSettings() {
   const hadToken = !!$("#token").value.trim();
   state.settings = await api.save_settings(settingsForm());
+  if (state.settings.message) toast(state.settings.message, "warn");
   if (hadToken) { $("#token").value = ""; tokenPlaceholder(state.settings.cardtrader_token_set); }
 }
 $("#platform").addEventListener("change", async () => {
