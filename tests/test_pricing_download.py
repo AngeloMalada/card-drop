@@ -1,8 +1,6 @@
 import json
 from datetime import date, datetime, timedelta
 
-import pytest
-
 import pricing
 
 TODAY = date(2026, 11, 3)
@@ -33,14 +31,6 @@ def make_fetch(fail_on=None):
 
     fetch.calls = calls
     return fetch
-
-
-@pytest.fixture
-def price_dir(tmp_path, monkeypatch):
-    monkeypatch.setattr(pricing, "PRICE_DIR", tmp_path)
-    monkeypatch.setattr(pricing, "DATA_DATE", None)
-    monkeypatch.setattr(pricing, "_loaded_date", None)
-    return tmp_path
 
 
 def seed(price_dir, day):
