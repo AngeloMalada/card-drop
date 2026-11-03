@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Yu-Gi-Oh! Vinted Lister</title>
+<title>CardDrop</title>
 <style>
   :root {
     --bg: #0e1016;
@@ -144,6 +144,7 @@
   }
   .tab[data-f="review"] .count.has { background: var(--warn-soft); color: var(--warn); }
   .tab[data-f="failed"] .count.has { background: var(--bad-soft); color: var(--bad); }
+  .tab[data-f="pick-version"] .count.has, .tab[data-f="no-price"] .count.has { background: var(--warn-soft); color: var(--warn); }
 
   /* ---------- card grid ---------- */
   .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 16px; }
@@ -154,7 +155,7 @@
   }
   @keyframes rise { from { opacity: 0; transform: translateY(6px); } }
   .tile:hover { border-color: var(--border-strong); transform: translateY(-2px); box-shadow: var(--shadow); }
-  .tile[data-status="review"] { border-color: rgba(245,166,35,.45); }
+  .tile[data-status="review"], .tile[data-status="pick-version"], .tile[data-status="no-price"] { border-color: rgba(245,166,35,.45); }
   .tile[data-status="failed"] { border-color: rgba(240,97,109,.45); }
   .tile[data-status="posting"] { border-color: rgba(226,178,79,.6); }
   .tile[data-status="skipped"] .thumb img { filter: grayscale(1) brightness(.6); }
@@ -174,7 +175,8 @@
   }
   .badge svg { width: 13px; height: 13px; }
   .b-review { color: var(--warn); } .b-queued { color: var(--info); } .b-posting { color: var(--gold); }
-  .b-drafted { color: var(--ok); } .b-failed { color: var(--bad); } .b-skipped { color: var(--muted); } .b-reading { color: var(--muted); }
+  .b-pick-version, .b-no-price { color: var(--warn); }
+  .b-listed { color: var(--ok); } .b-failed { color: var(--bad); } .b-skipped { color: var(--muted); } .b-reading { color: var(--muted); }
   .spin { animation: spin 1s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
   .tile-menu {
@@ -206,6 +208,28 @@
   }
   .note { font-size: 11.5px; color: var(--warn); background: var(--warn-soft); border-radius: 7px; padding: 5px 8px; }
   .note.bad { color: var(--bad); background: var(--bad-soft); }
+  .meta { color: var(--muted); font-size: 11.5px; display: flex; flex-wrap: wrap; gap: 4px 6px; }
+  .meta .ed { color: var(--gold); font-weight: 600; }
+  .price-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+  .price-row .chip { max-width: 100%; }
+  .price-row .affix { width: 82px; flex: none; }
+  .price-row .field { height: 30px; font-size: 13px; font-weight: 650; padding-right: 6px; }
+  .price-row .field.need { border-color: var(--warn); background: var(--warn-soft); box-shadow: 0 0 0 3px var(--warn-soft); }
+  .chip {
+    font-size: 11px; color: var(--muted); background: var(--surface-2); border: 1px solid var(--border);
+    border-radius: 999px; padding: 2px 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0;
+  }
+  .chip.manual { color: var(--gold); border-color: rgba(226,178,79,.35); }
+  .chip.floor { color: var(--info); border-color: rgba(114,167,255,.35); }
+  .cands { display: grid; gap: 4px; max-height: 150px; overflow: auto; }
+  .cand {
+    display: flex; justify-content: space-between; gap: 8px; text-align: left; font-size: 11.5px; padding: 5px 8px;
+    border-radius: 7px; border: 1px solid var(--border-strong); background: var(--surface-2);
+  }
+  .cand:hover { border-color: var(--gold); background: var(--gold-soft); }
+  .cand span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .cand b { flex: none; font-weight: 650; }
+  .cand-label { font-size: 11px; color: var(--muted); }
   .tile-actions { display: flex; gap: 6px; margin-top: auto; padding-top: 4px; }
   .tile-actions .btn { flex: 1; }
 
@@ -304,6 +328,12 @@
   .preview b { color: var(--text); font-weight: 600; }
   .preview pre { margin: 0; font: 12px/1.5 var(--mono); color: var(--text); white-space: pre-wrap; }
   .modal-foot { display: flex; gap: 8px; justify-content: flex-end; margin-top: auto; padding-top: 18px; }
+  .modal.narrow { width: min(520px, 100%); grid-template-columns: 1fr; }
+  .modal.narrow .modal-form p { margin: 0 0 10px; color: var(--muted); font-size: 13px; }
+  .check { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text); cursor: pointer; }
+  .check input { accent-color: var(--gold); width: 16px; height: 16px; }
+  .queued-sum { color: var(--muted); font-size: 12.5px; white-space: nowrap; }
+  .queued-sum b { color: var(--text); font-weight: 650; }
 
   /* ---------- update banner ---------- */
   .update {
@@ -341,11 +371,12 @@
     <div class="brand">
       <div class="brand-mark" aria-hidden="true"></div>
       <div>
-        <h1>Vinted Card Lister</h1>
-        <p>Yu-Gi-Oh! photos → Vinted drafts<span class="ver" id="ver"></span><button class="link" id="checkUpd" type="button">Check for updates</button></p>
+        <h1>CardDrop</h1>
+        <p>Yu-Gi-Oh! photos → Vinted, Cardmarket &amp; CardTrader<span class="ver" id="ver"></span><button class="link" id="checkUpd" type="button">Check for updates</button></p>
       </div>
     </div>
     <div class="spacer"></div>
+    <span class="queued-sum" id="queuedSum"></span>
     <span class="pill" id="pill" data-s="stopped"><span class="dot"></span><span id="pillText">Not connected</span></span>
     <button class="btn btn-primary btn-lg" id="runBtn">
       <svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13a1 1 0 0 0 1.5.86l10.5-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5Z"/></svg>
@@ -385,26 +416,37 @@
     <aside class="side">
       <div class="panel">
         <h3>Listing</h3>
+        <div class="row">
+          <label for="platform">Platform</label>
+          <select id="platform"></select>
+        </div>
+        <div class="row" id="siteRow">
+          <label for="site">Vinted site</label>
+          <select id="site"></select>
+        </div>
+        <div class="row" id="tokenRow" hidden>
+          <label for="token">CardTrader API token</label>
+          <input class="field" id="token" type="password" autocomplete="off" spellcheck="false">
+          <span class="hint" id="tokenHint">From your CardTrader settings. Stored only on this PC.</span>
+        </div>
         <div class="row two">
           <div class="row" style="margin:0">
-            <label for="site">Vinted site</label>
-            <select id="site"></select>
+            <label for="language">Language</label>
+            <select id="language"></select>
           </div>
           <div class="row" style="margin:0">
-            <label for="price">Price</label>
-            <div class="affix"><input class="field" id="price" inputmode="decimal" autocomplete="off"></div>
+            <label for="condition">Condition</label>
+            <select id="condition"></select>
           </div>
         </div>
-        <div class="row">
-          <label for="condition">Condition</label>
-          <select id="condition"></select>
-        </div>
-        <div class="row">
+        <div class="hint" style="margin:-4px 0 12px">Defaults for new cards. Change single cards with <b style="color:var(--text)">Edit</b>.</div>
+        <div class="row" id="delayRow">
           <label for="delay">Pace between listings</label>
           <input type="range" id="delay" min="5" max="60" step="1">
           <span class="hint" id="delayHint"></span>
         </div>
-        <div class="hint">Title: <b style="color:var(--text)">yugioh-&lt;card name&gt;</b> · description: name + set</div>
+        <div class="hint" id="pricesHint"></div>
+        <div class="hint" id="vintedHint">Title: <b style="color:var(--text)">yugioh-&lt;card name&gt;</b> · description: name + set · minimum €1.00</div>
       </div>
 
       <div class="panel">
@@ -438,7 +480,7 @@
   <div class="overlay-box">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M12 8v7m0 0-3-3m3 3 3-3"/></svg>
     <h2>Drop to add cards</h2>
-    <p>They'll be read and queued as Vinted drafts</p>
+    <p>They'll be read and priced. Nothing is listed until you press Start listing.</p>
   </div>
 </div>
 
@@ -459,6 +501,26 @@
         <label for="mSet">Set</label>
         <select id="mSet"></select>
       </div>
+      <div class="row two">
+        <div class="row" style="margin:0">
+          <label for="mLang">Language</label>
+          <select id="mLang"></select>
+        </div>
+        <div class="row" style="margin:0">
+          <label for="mCond">Condition</label>
+          <select id="mCond"></select>
+        </div>
+      </div>
+      <div class="row two">
+        <div class="row" style="margin:0">
+          <label for="mPrice">Price</label>
+          <div class="affix"><input class="field" id="mPrice" inputmode="decimal" autocomplete="off" placeholder="Cardmarket price"></div>
+        </div>
+        <div class="row" style="margin:0;align-content:end">
+          <label class="check" style="height:36px"><input type="checkbox" id="mFirst">1st Edition</label>
+        </div>
+      </div>
+      <div class="hint" id="mPriceHint"></div>
       <div class="preview">
         <div><b>Title</b></div><pre id="pvTitle"></pre>
         <div style="margin-top:4px"><b>Description</b></div><pre id="pvDesc"></pre>
@@ -473,17 +535,35 @@
   </div>
 </div>
 
+<div class="modal-bg" id="cmBg" role="dialog" aria-modal="true" aria-labelledby="cmTitle">
+  <div class="modal narrow">
+    <div class="modal-form">
+      <h2 id="cmTitle">Listing on Cardmarket</h2>
+      <p>Cardmarket has no listing API for ordinary sellers, so CardDrop fills the sell form in your own Chrome, at a human pace.</p>
+      <p><b style="color:var(--warn)">Cardmarket's terms forbid automated tools.</b> Pacing lowers the risk but doesn't remove it: your account could get a warning or be restricted. Use it at your own risk.</p>
+      <div class="modal-foot">
+        <button type="button" class="btn" id="cmCancel">Cancel</button>
+        <button type="button" class="btn btn-primary" id="cmOk">I understand</button>
+      </div>
+    </div>
+  </div>
+</div>
+
 <div class="toasts" id="toasts"></div>
 
 <script>
 const $ = (s, el = document) => el.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const eur = n => "€" + Number(n).toFixed(2);
+const slug = s => String(s || "").replace(/ /g, "-");
 const ICON = {
   review: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 8v5m0 3.5v.01"/><circle cx="12" cy="12" r="9.5"/></svg>',
+  "pick-version": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M9 6h11M9 12h11M9 18h11"/><path d="M4 6h.01M4 12h.01M4 18h.01"/></svg>',
+  "no-price": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 8v5m0 3.5v.01"/><circle cx="12" cy="12" r="9.5"/></svg>',
   queued: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><circle cx="12" cy="12" r="9.5"/><path d="M12 7v5l3 2"/></svg>',
   posting: '<svg class="spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M21 12a9 9 0 1 1-6.2-8.56"/></svg>',
   reading: '<svg class="spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M21 12a9 9 0 1 1-6.2-8.56"/></svg>',
-  drafted: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>',
+  listed: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>',
   failed: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="m7 7 10 10M17 7 7 17"/></svg>',
   skipped: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><circle cx="12" cy="12" r="9.5"/><path d="m6 18 12-12"/></svg>',
   edit: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16v4Z"/></svg>',
@@ -493,20 +573,25 @@ const ICON = {
   play: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13a1 1 0 0 0 1.5.86l10.5-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5Z"/></svg>',
   stop: '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>',
 };
-const LABEL = { review: "Needs review", queued: "Queued", posting: "Drafting…", drafted: "Draft saved",
-                failed: "Failed", skipped: "Skipped", reading: "Reading…" };
-const FILTERS = [["all", "All"], ["review", "Needs review"], ["queued", "Queued"], ["drafted", "Drafted"],
-                 ["failed", "Failed"], ["skipped", "Skipped"]];
+const LABEL = { review: "Needs review", "pick-version": "Pick version", "no-price": "No price", queued: "Queued",
+                posting: "Listing…", listed: "Listed", failed: "Failed", skipped: "Skipped", reading: "Reading…" };
+const FILTERS = [["all", "All"], ["review", "Needs review"], ["pick-version", "Pick version"], ["no-price", "No price"],
+                 ["queued", "Queued"], ["listed", "Listed"], ["failed", "Failed"], ["skipped", "Skipped"]];
+const ALWAYS_SHOWN = ["all", "review", "pick-version", "no-price", "queued", "listed"];
+const PLATFORM_NAME = { vinted: "Vinted", cardmarket: "Cardmarket", cardtrader: "CardTrader" };
 
-let api, state = { cards: [], pending: [] }, filter = "all", logN = 0, thumbs = {}, editing = null;
+let api, state = { cards: [], pending: [], settings: {}, queued_count: 0, queued_total: 0 }, filter = "all", logN = 0, thumbs = {}, editing = null;
 
 // ---------- boot ----------
 window.addEventListener("pywebviewready", async () => {
   api = window.pywebview.api;
   const opts = await api.get_options();
   $("#ver").textContent = "v" + opts.version;
+  $("#platform").innerHTML = opts.platforms.map(([v, l]) => `<option value="${esc(v)}">${esc(l)}</option>`).join("");
   $("#site").innerHTML = opts.sites.map(s => `<option value="https://www.vinted.${s}">vinted.${s}</option>`).join("");
-  $("#condition").innerHTML = opts.conditions.map(c => `<option>${esc(c)}</option>`).join("");
+  const opt = list => list.map(x => `<option>${esc(x)}</option>`).join("");
+  $("#language").innerHTML = $("#mLang").innerHTML = opt(opts.languages);
+  $("#condition").innerHTML = $("#mCond").innerHTML = opt(opts.conditions);
   await refresh(true);
   setInterval(refresh, 1000);
 });
@@ -516,8 +601,9 @@ async function refresh(first) {
   let s;
   try { s = await api.get_state(logN); } catch (e) { return; }
   state = s;
-  if (first) fillSettings(s.settings);
+  if (first === true) fillSettings(s.settings);
   renderEngine(s.engine);
+  renderSummary();
   renderUpdate(s.update);
   renderLog(s.log);
   renderFilters();
@@ -525,25 +611,49 @@ async function refresh(first) {
 }
 
 function fillSettings(st) {
-  if (![...$("#site").options].some(o => o.value === st.site)) $("#site").insertAdjacentHTML("beforeend", `<option value="${esc(st.site)}">${esc(st.site.replace(/^https?:\/\/(www\.)?/, ""))}</option>`);
+  $("#platform").value = st.platform;
   $("#site").value = st.site;
-  $("#price").value = st.price;
+  $("#language").value = st.language;
   $("#condition").value = st.condition;
   $("#delay").value = st.delay;
   $("#folder").textContent = st.folder;
+  tokenPlaceholder(st.cardtrader_token_set);
+  applyPlatform(st.platform);
   delayHint();
   try { if (localStorage.getItem("setupHidden") === "1") toggleSetup(true); } catch (e) {}
 }
 
+function applyPlatform(p) {
+  $("#siteRow").hidden = p !== "vinted";
+  $("#vintedHint").hidden = p !== "vinted";
+  $("#tokenRow").hidden = p !== "cardtrader";
+  $("#delayRow").hidden = p === "cardtrader";      // API posting isn't paced
+  $("#setupPanel").hidden = p === "cardtrader";    // no Chrome needed
+}
+
+function tokenPlaceholder(isSet) {
+  $("#token").placeholder = isSet ? "•••••••• saved - paste to replace" : "Paste your API token";
+}
+
 function renderEngine(e) {
   const pill = $("#pill"), btn = $("#runBtn");
+  const platform = PLATFORM_NAME[state.settings.platform] || "";
   pill.dataset.s = e;
-  $("#pillText").textContent = { stopped: "Not connected", connecting: "Waiting for Chrome — click Allow", running: "Connected · listing",
-                                 stopping: "Finishing current card…", error: "Connection problem" }[e] || e;
+  $("#pillText").textContent = { stopped: "Not connected", connecting: state.settings.platform === "cardtrader" ? "Connecting to CardTrader…" : "Waiting for Chrome — click Allow",
+                                 running: `Connected · listing on ${platform}`, stopping: "Finishing current card…", error: "Connection problem" }[e] || e;
   const running = e === "running" || e === "connecting";
+  const n = state.queued_count || 0;
   btn.className = "btn btn-lg " + (running ? "" : "btn-primary");
-  btn.disabled = e === "stopping";
-  btn.innerHTML = running ? `${ICON.stop}<span>Stop</span>` : `${ICON.play}<span>${e === "error" ? "Try again" : "Start listing"}</span>`;
+  btn.disabled = e === "stopping" || (!running && n === 0);
+  btn.innerHTML = running ? `${ICON.stop}<span>Stop</span>` : `${ICON.play}<span>${e === "error" ? "Try again" : "Start listing"} (${n})</span>`;
+  btn.title = !running && n === 0 ? "No cards are queued with a price" : "";
+  $("#platform").disabled = running || e === "stopping";
+}
+
+function renderSummary() {
+  const n = state.queued_count || 0;
+  $("#queuedSum").innerHTML = `Queued: <b>${n} card${n === 1 ? "" : "s"}</b> · <b>${eur(state.queued_total || 0)}</b>`;
+  $("#pricesHint").textContent = state.prices_date ? `Cardmarket prices from ${state.prices_date}` : "Downloading Cardmarket prices…";
 }
 
 function renderLog(lines) {
@@ -551,7 +661,9 @@ function renderLog(lines) {
   const log = $("#log"), atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 30;
   for (const [n, t, msg] of lines) {
     logN = n;
-    const cls = /saved as draft|Connected/.test(msg) ? "l-ok" : /FAILED|error|Could not|giving up/i.test(msg) ? "l-bad" : /HELD|CHECK|locked/.test(msg) ? "l-warn" : "";
+    const cls = /\.\.\. listed|Connected|^Prices from/.test(msg) ? "l-ok"
+      : /HELD|CHECK|locked|doesn't use euros|Price download failed/.test(msg) ? "l-warn"
+      : /FAILED|[Ee]rror|Could not|giving up|failed:/.test(msg) ? "l-bad" : "";
     log.insertAdjacentHTML("beforeend", `<div class="${cls}"><time>${t}</time>${esc(msg.trim())}</div>`);
   }
   while (log.children.length > 400) log.firstChild.remove();
@@ -559,14 +671,15 @@ function renderLog(lines) {
 }
 
 function allItems() {
-  return [...state.pending.map(p => ({ ...p, status: "reading", name: "", set_name: "", set_code: "", check: "" })), ...state.cards];
+  return [...state.pending.map(p => ({ ...p, status: "reading", name: "", set_name: "", set_code: "", check: "", candidates: [] })),
+          ...state.cards.map(c => ({ ...c, status: slug(c.state) }))];
 }
 
 function renderFilters() {
   const items = allItems(), counts = { all: items.length };
   for (const c of items) counts[c.status] = (counts[c.status] || 0) + 1;
-  counts.queued = (counts.queued || 0) + (counts.posting || 0) + (counts.reading || 0);
-  $("#filters").innerHTML = FILTERS.filter(([k]) => k === "all" || k === "review" || k === "queued" || k === "drafted" || counts[k])
+  counts.queued = (counts.queued || 0) + (counts.posting || 0);
+  $("#filters").innerHTML = FILTERS.filter(([k]) => ALWAYS_SHOWN.includes(k) || counts[k] || filter === k)
     .map(([k, label]) => `<button class="tab" data-f="${k}" aria-pressed="${filter === k}">${label}<span class="count ${counts[k] ? "has" : ""}">${counts[k] || 0}</span></button>`).join("");
   const drop = $("#drop");
   drop.classList.toggle("hero", items.length === 0);
@@ -575,11 +688,14 @@ function renderFilters() {
 
 function matches(c) {
   if (filter === "all") return true;
-  if (filter === "queued") return ["queued", "posting", "reading"].includes(c.status);
+  if (filter === "queued") return ["queued", "posting"].includes(c.status);
   return c.status === filter;
 }
 
-function tileKey(c) { return [c.status, c.name, c.set_name, c.set_code, c.check].join("|"); }
+function tileKey(c) {
+  return [c.status, c.name, c.set_name, c.set_code, c.check, c.price, c.effective_price, c.price_source, c.price_manual,
+          c.language, c.condition, c.first_edition, (c.candidates || []).map(x => `${x.id_product}:${x.price}`).join(",")].join("|");
+}
 
 function renderGrid() {
   const grid = $("#grid"), items = allItems().filter(matches);
@@ -587,7 +703,8 @@ function renderGrid() {
   let prev = null;
   for (const c of items) {
     let el = existing.get(c.id);
-    if (el && el.dataset.key !== tileKey(c)) { el.replaceWith(el = buildTile(c)); }
+    // don't rebuild a tile while you're typing in it
+    if (el && el.dataset.key !== tileKey(c) && !el.contains(document.activeElement)) { el.replaceWith(el = buildTile(c)); }
     else if (!el) el = buildTile(c);
     existing.delete(c.id);
     const want = prev ? prev.nextSibling : grid.firstChild;
@@ -600,40 +717,69 @@ function renderGrid() {
   empty.hidden = items.length > 0 || allItems().length === 0;
   if (!empty.hidden) {
     empty.innerHTML = { review: "<h3>Nothing to review</h3>Every card was matched with confidence.",
-      drafted: "<h3>No drafts yet</h3>Press <b>Start listing</b> to begin.", failed: "<h3>No failures</h3>",
-      queued: "<h3>Queue is empty</h3>Drop more photos to keep going.", skipped: "<h3>No skipped cards</h3>" }[filter] || "";
+      "pick-version": "<h3>Nothing to pick</h3>Every card matched one Cardmarket product.",
+      "no-price": "<h3>Every card has a price</h3>",
+      listed: "<h3>Nothing listed yet</h3>Check the prices, then press <b>Start listing</b>.", failed: "<h3>No failures</h3>",
+      queued: "<h3>Queue is empty</h3>Cards with a price show up here.", skipped: "<h3>No skipped cards</h3>" }[filter] || "";
   }
+}
+
+function priceChip(c) {
+  const p = parseFloat(c.price);
+  if (!(p > 0)) return "";
+  if (c.effective_price > p) {
+    return `<span class="chip floor" title="Vinted's minimum price is €1.00">${eur(c.effective_price)} · Vinted min · ${c.price_manual ? "yours" : "market"} ${eur(p)}</span>`;
+  }
+  const src = c.price_manual ? "manual" : c.price_source;
+  return `<span class="chip ${c.price_manual ? "manual" : ""}" title="${esc(src)}">${eur(c.effective_price)}${src ? " · " + esc(src) : ""}</span>`;
 }
 
 function buildTile(c) {
   const el = document.createElement("article");
   el.className = "tile"; el.dataset.id = c.id; el.dataset.status = c.status; el.dataset.key = tileKey(c);
   const name = c.name ? esc(c.name) : (c.status === "reading" ? "Reading card…" : "Unknown card");
+  const cands = c.candidates || [];
   let note = "";
   if (c.status === "review") {
     const m = /MISMATCH: (.*)/.exec(c.check);
     note = `<div class="note">${m ? "Title and set code disagree — " + esc(m[1]) : !c.name ? "Couldn't read this card" : c.check.endsWith("CHECK") ? "Name taken from the set code — please confirm" : "Low confidence — please confirm"}</div>`;
   }
-  if (c.status === "failed") note = `<div class="note bad">Couldn't save this draft twice. Check Activity, then retry.</div>`;
+  if (c.status === "pick-version") note = `<div class="note">Several printings match — pick yours.</div>`;
+  if (c.status === "no-price") note = `<div class="note">${cands.length ? "No Cardmarket match — pick the product or type a price." : "No Cardmarket price — type one."}</div>`;
+  if (c.status === "failed") note = `<div class="note bad">Couldn't list this card twice. Check Activity, then retry.</div>`;
+  let pickList = "";
+  if ((c.status === "pick-version" || c.status === "no-price") && cands.length) {
+    pickList = `<div class="cand-label">${c.status === "pick-version" ? "Pick the version:" : "Cardmarket products:"}</div><div class="cands">` +
+      cands.map(x => `<button class="cand" data-a="pick" data-pid="${x.id_product}" title="${esc(x.expansion)}${x.source ? " · " + esc(x.source) : ""}">
+        <span>${esc(x.expansion || "Unknown set")}</span><b>${x.price != null ? eur(x.price) : "no price"}</b></button>`).join("") + `</div>`;
+  }
   let actions = "";
   if (c.status === "review") actions = `<button class="btn btn-sm" data-a="edit">${ICON.edit}Edit</button><button class="btn btn-sm btn-ok" data-a="approve">${ICON.check}Approve</button>`;
   else if (c.status === "failed") actions = `<button class="btn btn-sm" data-a="edit">${ICON.edit}Edit</button><button class="btn btn-sm" data-a="retry">${ICON.retry}Retry</button>`;
   else if (c.status === "skipped") actions = `<button class="btn btn-sm" data-a="unskip">Restore</button>`;
   const menu = c.status === "reading" || c.status === "posting" ? "" : `<div class="tile-menu">
-      ${c.status === "drafted" ? `<button class="icon-btn" title="Draft again" data-a="retry">${ICON.retry}</button>` : `<button class="icon-btn" title="Edit" data-a="edit">${ICON.edit}</button>`}
-      ${c.status !== "skipped" && c.status !== "drafted" ? `<button class="icon-btn" title="Skip this card" data-a="skip">${ICON.skip}</button>` : ""}
+      ${c.status === "listed" ? `<button class="icon-btn" title="List again" data-a="retry">${ICON.retry}</button>` : `<button class="icon-btn" title="Edit" data-a="edit">${ICON.edit}</button>`}
+      ${c.status !== "skipped" && c.status !== "listed" ? `<button class="icon-btn" title="Skip this card" data-a="skip">${ICON.skip}</button>` : ""}
     </div>`;
+  const priceRow = c.status === "reading" ? "" : `<div class="price-row">
+      <div class="affix"><input class="field price-in ${c.status === "no-price" ? "need" : ""}" value="${esc(c.price)}" inputmode="decimal"
+        autocomplete="off" placeholder="price" title="Type a price, or clear it to use the Cardmarket price" ${c.status === "posting" || c.status === "listed" ? "disabled" : ""}></div>
+      ${priceChip(c)}</div>`;
+  const meta = c.status === "reading" ? "" : `<div class="meta"><span>${esc(c.language)}</span>·<span>${esc(c.condition)}</span>${c.first_edition ? '·<span class="ed">1st Ed.</span>' : ""}</div>`;
   el.innerHTML = `
     <div class="thumb" data-a="edit">
       <div class="skeleton"></div>
-      <span class="badge b-${c.status}">${ICON[c.status] || ""}${LABEL[c.status]}</span>
+      <span class="badge b-${c.status}">${ICON[c.status] || ""}${LABEL[c.status] || esc(c.status)}</span>
       ${c.status === "posting" ? '<div class="progress"></div>' : ""}
     </div>
     ${menu}
     <div class="tile-body">
       <div class="card-name ${c.name ? "" : "missing"}" title="${esc(c.name)}">${name}</div>
       <div class="card-set">${c.set_code ? `<span class="code">${esc(c.set_code)}</span>` : ""}<span title="${esc(c.set_name)}">${esc(c.set_name || (c.status === "reading" ? "" : "Set unknown"))}</span></div>
+      ${meta}
+      ${priceRow}
       ${note}
+      ${pickList}
       ${actions ? `<div class="tile-actions">${actions}</div>` : ""}
     </div>`;
   loadThumb(c.id, el.querySelector(".thumb"));
@@ -658,8 +804,26 @@ $("#grid").addEventListener("click", async e => {
   if (a === "approve") { await api.approve(id); toast(`Approved ${c.name}`); }
   if (a === "skip") { await api.skip(id); toast("Card skipped"); }
   if (a === "unskip") { await api.unskip(id); }
-  if (a === "retry") { await api.retry(id); toast(c.status === "drafted" ? "Queued to draft again" : "Will retry"); }
+  if (a === "retry") { await api.retry(id); toast(c.status === "listed" ? "Queued to list again" : "Will retry"); }
+  if (a === "pick") {
+    const err = await api.pick_product(id, +b.dataset.pid);
+    toast(err || "Version picked", err ? "warn" : undefined);
+  }
   refresh();
+});
+$("#grid").addEventListener("change", async e => {
+  const inp = e.target.closest(".price-in"); if (!inp) return;
+  const id = inp.closest(".tile").dataset.id, val = inp.value.trim();
+  const err = await api.set_price(id, val);
+  if (err) toast(err, "warn");
+  else toast(val ? "Price saved" : "Using the Cardmarket price");
+  inp.blur();
+  refresh();
+});
+$("#grid").addEventListener("keydown", e => {
+  if (!e.target.closest(".price-in")) return;
+  if (e.key === "Enter") e.target.blur();
+  if (e.key === "Escape") { e.stopPropagation(); e.target.value = e.target.defaultValue; e.target.blur(); }
 });
 $("#filters").addEventListener("click", e => {
   const t = e.target.closest(".tab"); if (!t) return;
@@ -673,6 +837,12 @@ async function openEdit(c) {
   $("#mTitle").textContent = c.status === "review" ? "Check this card" : "Edit card";
   $("#mSub").textContent = c.file;
   $("#mName").value = c.name;
+  $("#mLang").value = c.language || $("#language").value;
+  $("#mCond").value = c.condition || $("#condition").value;
+  $("#mFirst").checked = !!c.first_edition;
+  $("#mPrice").value = c.price || "";
+  $("#mPriceHint").textContent = (c.price_manual ? "Your price. " : c.price_source ? `Cardmarket ${c.price_source}. ` : "")
+    + "Clear it to use the Cardmarket price.";
   await fillSets(c.name, c.set_code, c.set_name);
   preview();
   $("#modalBg").classList.add("on");
@@ -735,10 +905,12 @@ $("#mSet").addEventListener("change", preview);
 $("#mForm").addEventListener("submit", async e => {
   e.preventDefault(); if (!editing) return;
   const n = $("#mName").value.trim(); if (!n) return;
-  const { set_name, set_code } = chosenSet();
-  await api.save_card(editing.id, n, set_name, set_code);
-  if (editing.status === "drafted") await api.retry(editing.id);
-  toast(editing.status === "drafted" ? `Saved — ${n} will be drafted again` : `Approved ${n}`);
+  const c = editing, { set_name, set_code } = chosenSet(), price = $("#mPrice").value.trim();
+  await api.save_card(c.id, n, set_name, set_code);  // re-matches and re-suggests the price (unless hand-typed)
+  let err = await api.set_details(c.id, $("#mLang").value, $("#mCond").value, $("#mFirst").checked);
+  if (!err && price !== (c.price || "")) err = await api.set_price(c.id, price);
+  if (err) toast(err, "warn");
+  else toast(c.status === "review" ? `Approved ${n}` : `Saved ${n}`);
   closeEdit(); refresh();
 });
 $("#mCancel").onclick = closeEdit;
@@ -746,14 +918,40 @@ $("#mSkip").onclick = async () => { if (editing) { await api.skip(editing.id); t
 $("#modalBg").addEventListener("mousedown", e => { if (e.target === e.currentTarget) closeEdit(); });
 document.addEventListener("keydown", e => {
   if (e.key === "Escape" && editing) closeEdit();
+  if (e.key === "Escape" && $("#cmBg").classList.contains("on")) closeCardmarketNotice(false);
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "o") { e.preventDefault(); browse(); }
 });
 
+// ---------- Cardmarket notice (once) ----------
+function openCardmarketNotice() { $("#cmBg").classList.add("on"); setTimeout(() => $("#cmOk").focus(), 30); }
+async function closeCardmarketNotice(ok) {
+  $("#cmBg").classList.remove("on");
+  if (ok) {
+    $("#platform").value = "cardmarket";
+    state.settings = await api.save_settings({ ...settingsForm(), cardmarket_ack: true });
+    applyPlatform("cardmarket");
+    toast("Platform: Cardmarket");
+  } else {
+    $("#platform").value = state.settings.platform;
+    applyPlatform(state.settings.platform);
+  }
+  refresh();
+}
+$("#cmOk").onclick = () => closeCardmarketNotice(true);
+$("#cmCancel").onclick = () => closeCardmarketNotice(false);
+$("#cmBg").addEventListener("mousedown", e => { if (e.target === e.currentTarget) closeCardmarketNotice(false); });
+
 // ---------- top bar & settings ----------
 $("#runBtn").onclick = async () => {
-  const e = state.engine;
+  const e = state.engine, st = state.settings;
   if (e === "running" || e === "connecting") await api.stop();
-  else { await saveSettings(); await api.start(); }
+  else {
+    if (st.platform === "cardmarket" && !st.cardmarket_ack) return openCardmarketNotice();
+    if (st.platform === "cardtrader" && !st.cardtrader_token_set && !$("#token").value.trim()) {
+      $("#token").focus(); return toast("Paste your CardTrader API token first", "warn");
+    }
+    await saveSettings(); await api.start();
+  }
   refresh();
 };
 async function browse() { const n = await api.browse(); if (n) toast(`Added ${n} photo${n > 1 ? "s" : ""}`); refresh(); }
@@ -770,15 +968,27 @@ $("#setupToggle").onclick = () => toggleSetup();
 
 function delayHint() {
   const d = +$("#delay").value;
-  $("#delayHint").textContent = `${d}–${Math.round(d * 2.5)} s between drafts, plus the odd longer break`;
+  $("#delayHint").textContent = `${d}–${Math.round(d * 2.5)} s between listings, plus the odd longer break`;
+}
+function settingsForm() {
+  return { platform: $("#platform").value, site: $("#site").value, language: $("#language").value,
+           condition: $("#condition").value, delay: +$("#delay").value, cardtrader_token: $("#token").value.trim() };
 }
 async function saveSettings() {
-  const price = $("#price").value.replace(",", ".").trim();
-  await api.save_settings({ site: $("#site").value, price: price || "1", condition: $("#condition").value, delay: +$("#delay").value });
+  const hadToken = !!$("#token").value.trim();
+  state.settings = await api.save_settings(settingsForm());
+  if (hadToken) { $("#token").value = ""; tokenPlaceholder(state.settings.cardtrader_token_set); }
 }
-for (const id of ["site", "condition", "delay"]) $("#" + id).addEventListener("change", () => { saveSettings(); toast("Settings saved"); });
+$("#platform").addEventListener("change", async () => {
+  const p = $("#platform").value;
+  if (p === "cardmarket" && !state.settings.cardmarket_ack) return openCardmarketNotice();
+  applyPlatform(p);
+  await saveSettings(); toast(`Platform: ${PLATFORM_NAME[p]}`); refresh();
+});
+for (const id of ["site", "delay"]) $("#" + id).addEventListener("change", async () => { await saveSettings(); toast("Settings saved"); refresh(); });
+for (const id of ["language", "condition"]) $("#" + id).addEventListener("change", async () => { await saveSettings(); toast("Default saved for new cards"); });
+$("#token").addEventListener("change", async () => { if (!$("#token").value.trim()) return; await saveSettings(); toast("CardTrader token saved"); });
 $("#delay").addEventListener("input", delayHint);
-$("#price").addEventListener("change", () => { saveSettings(); toast("Settings saved"); });
 
 // ---------- drag & drop (paths are picked up natively by the app) ----------
 let dragDepth = 0;

@@ -1,4 +1,4 @@
-"""Yu-Gi-Oh! Vinted Lister - desktop app (pywebview UI over the same engine as the CLI)."""
+"""CardDrop - desktop app (pywebview UI over the same engine as the CLI)."""
 from __future__ import annotations
 
 import base64
@@ -11,6 +11,7 @@ import subprocess
 import sys
 import threading
 import time
+from datetime import date
 from pathlib import Path
 
 import webview
@@ -18,18 +19,23 @@ from webview.dom import DOMEventHandler
 
 import cards
 import paths
+import pricing
 import vinted_lister as v
 import updater
 from engine import CSV_LOCK, Engine, Settings, update_row
 from version import __version__
 
-APP_TITLE = "Yu-Gi-Oh! Vinted Lister"
+APP_TITLE = "CardDrop"
 RES_DIR = Path(getattr(sys, "_MEIPASS", Path(__file__).parent))
 CHROME = Path(os.environ.get("PROGRAMFILES", r"C:\Program Files")) / "Google/Chrome/Application/chrome.exe"
 
-SITES = ["hr", "de", "at", "fr", "be", "nl", "lu", "it", "es", "pt", "pl", "cz", "sk", "lt", "lv", "ee",
-         "hu", "ro", "fi", "se", "dk", "gr", "ie", "si", "co.uk"]
-CONDITIONS = ["New with tags", "New without tags", "Very good", "Good", "Satisfactory"]
+# Vinted country sites that sell in euros (prices come from Cardmarket in EUR).
+SITES = ["hr", "de", "fr", "it", "es", "nl", "be", "at", "pt", "lt", "lu", "sk", "fi", "ie", "gr", "si", "ee", "lv"]
+SITE_URLS = [f"https://www.vinted.{s}" for s in SITES]
+DEFAULT_SITE = "https://www.vinted.hr"
+PLATFORMS = [["vinted", "Vinted"], ["cardmarket", "Cardmarket"], ["cardtrader", "CardTrader"]]
+LANGUAGES = ["English", "French", "German", "Italian", "Spanish", "Portuguese", "Japanese", "Korean"]
+CONDITIONS = cards.CONDITIONS
 
 
 class Log:
@@ -62,37 +68,71 @@ class Log:
             return [l for l in self.lines if l[0] > n]
 
 
-def load_settings() -> Settings:
-    data = {}
+def _read_settings_file() -> dict:
     if paths.SETTINGS.exists():
         try:
             data = json.loads(paths.SETTINGS.read_text(encoding="utf-8"))
+            return data if isinstance(data, dict) else {}
         except Exception:
             pass
+    return {}
+
+
+def load_settings(log=print) -> Settings:
+    """settings.json -> Settings. Unknown keys (e.g. 1.2.0's fixed `price`) are ignored; values that are
+    no longer valid (a non-euro Vinted site, a Vinted condition) are replaced by the defaults."""
+    data = _read_settings_file()
     s = Settings(folder=str(paths.DEFAULT_CARDS))
     for k, val in data.items():
         if hasattr(s, k):
             setattr(s, k, val)
+    s.site = str(s.site or "").rstrip("/")
+    if s.site not in SITE_URLS:
+        old = s.site.replace("https://", "").replace("http://", "").replace("www.", "") or "(none)"
+        log(f"Vinted {old} doesn't use euros - switched to vinted.hr")
+        s.site = DEFAULT_SITE
+    if s.condition not in CONDITIONS:
+        s.condition = cards.DEFAULT_CONDITION
+    if s.language not in LANGUAGES:
+        s.language = cards.DEFAULT_LANGUAGE
+    if s.platform not in {p for p, _ in PLATFORMS}:
+        s.platform = "vinted"
     return s
+
+
+def _parse_price(text) -> float:
+    """'1,50' / '€1.50' / 1.5 -> 1.5. Raises ValueError for anything that isn't a price >= 0."""
+    value = float(str(text).replace("€", "").replace(",", ".").strip())
+    if not 0 <= value < float("inf"):
+        raise ValueError(text)
+    return value
 
 
 class Api:
     """Methods callable from the page as window.pywebview.api.<name>()."""
 
-    def __init__(self, log: Log):
+    def __init__(self, log: Log, background: bool = True):
         self._log = log
-        self._settings = load_settings()
+        raw = _read_settings_file()
+        self._settings = load_settings(log.add)
+        self._cardmarket_ack = bool(raw.get("cardmarket_ack"))
+        if raw and (raw.get("site") != self._settings.site or raw.get("condition") != self._settings.condition):
+            self._write_settings()  # persist the reset so the notice shows only once
         Path(self._settings.folder).mkdir(parents=True, exist_ok=True)
         self._engine = Engine(self._settings, log=log.add)
         self._window: webview.Window | None = None
         self._thumbs: dict[str, str] = {}
-        self._scanning = False
-        threading.Thread(target=self._scanner, daemon=True).start()
+        self._candidates: dict[tuple, list[dict]] = {}
+        self._prices_date: date | None = None   # date of the price data the cards were last priced with
+        self._prices_checked: float = 0.0       # time.time() of the last ensure_fresh
+        self._prices_checked_day: date | None = None
         self._update: dict = {"available": False, "current": __version__}
         self._update_progress: float | None = None
-        threading.Thread(target=self._update_checker, daemon=True).start()
+        if background:
+            threading.Thread(target=self._scanner, daemon=True).start()
+            threading.Thread(target=self._update_checker, daemon=True).start()
 
-    # -- background OCR: read new photos even before Chrome is connected ----------
+    # -- background OCR + pricing (nothing is posted from here) -----------------------
     def _scanner(self) -> None:
         from card_names import _load_db
         try:
@@ -101,54 +141,126 @@ class Api:
             self._log.add(f"Could not load the card database: {e}")
         while True:
             try:
+                self._maybe_refresh_prices()
+            except Exception as e:
+                self._log.add(f"Price update failed: {e}")
+            try:
                 folder = Path(self._settings.folder)
                 if folder.exists():
-                    self._scanning = True
                     with CSV_LOCK:
-                        v.extract_all(folder, watch=True)
+                        v.extract_all(folder, watch=True, language=self._settings.language,
+                                      condition=self._settings.condition)
             except Exception as e:
                 self._log.add(f"Reading photos failed: {e}")
-            finally:
-                self._scanning = False
             time.sleep(2)
 
-    # -- state for the UI -----------------------------------------------------------
-    def get_state(self, log_since: int = 0) -> dict:
-        folder = Path(self._settings.folder)
+    def _maybe_refresh_prices(self) -> None:
+        """Check Cardmarket's price files at start and on each new day (and hourly after a failure)."""
+        today = date.today()
+        retry = self._prices_date != today and time.time() - self._prices_checked > 3600
+        if self._prices_checked_day != today or retry:
+            self.refresh_prices()
+
+    def refresh_prices(self, now=None) -> date | None:
+        """Download today's price data if needed, log its date, and re-price the cards when it changed."""
+        self._prices_checked = time.time()
+        self._prices_checked_day = now.date() if now else date.today()
+        got = pricing.ensure_fresh(now)
+        if got == self._prices_checked_day:
+            self._log.add(f"Prices from {got.isoformat()}")
+        elif got:
+            self._log.add(f"Price download failed - using {got.isoformat()}")
+        else:
+            self._log.add("Price download failed - no prices yet")
+        if got and got != self._prices_date:
+            self._prices_date = got
+            self._candidates.clear()
+            self._reprice_all()
+        return got
+
+    def _reprice_all(self) -> None:
+        """New price data: suggest prices again (apply_price keeps hand-typed prices)."""
+        with CSV_LOCK:
+            if not v.NAMES_CSV.exists():
+                return
+            rows = v.read_csv()
+            for r in rows:
+                if r.get("name", "").strip():
+                    cards.apply_price(r)
+            v.write_csv(rows)
+
+    def _edit_row(self, image: str, change) -> dict | None:
+        """Apply change(row) to the names.csv row for `image` and save. Returns the row (None if unknown)."""
         with CSV_LOCK:
             rows = v.read_csv() if v.NAMES_CSV.exists() else []
-        done = v.load_done()
+            row = next((r for r in rows if r["image"] == image), None)
+            if row is None:
+                return None
+            change(row)
+            v.write_csv(rows)
+            return row
+
+    def _candidates_for(self, row: dict) -> list[dict]:
+        key = (row.get("name", ""), row.get("set_name", ""), pricing.DATA_DATE)
+        if key not in self._candidates:
+            _, found = pricing.match(row.get("name", ""), row.get("set_name", ""))
+            self._candidates[key] = [{"id_product": c.id_product, "expansion": c.expansion,
+                                      "price": c.price, "source": c.source} for c in found]
+        return self._candidates[key]
+
+    # -- state for the UI -----------------------------------------------------------
+    def _public_settings(self) -> dict:
+        """Settings for the page. The CardTrader token is write-only: the page only learns whether it is set."""
+        out = {k: val for k, val in vars(self._settings).items() if k != "cardtrader_token"}
+        out["cardtrader_token_set"] = bool((self._settings.cardtrader_token or "").strip())
+        out["cardmarket_ack"] = self._cardmarket_ack
+        return out
+
+    def get_state(self, log_since: int = 0) -> dict:
+        folder = Path(self._settings.folder)
+        platform = self._settings.platform
+        with CSV_LOCK:
+            rows = v.read_csv() if v.NAMES_CSV.exists() else []
+        done = cards.load_done()
         known = {r["image"] for r in rows}
-        cards = []
+        out = []
+        queued_count, queued_total = 0, 0.0
         for r in rows:
             img = r["image"]
             if not Path(img).exists() or Path(img).parent.resolve() != folder.resolve():
                 continue
-            check = r.get("check", "")
+            st = cards.state(r, platform, done)
             if img == self._engine.current:
-                status = "posting"
-            elif img in done:
-                status = "drafted"
-            elif check == "skipped":
-                status = "skipped"
-            elif self._engine.fails.get(img, 0) >= 2:
-                status = "failed"
-            elif v.needs_review(r):
-                status = "review"
-            else:
-                status = "queued"
-            cards.append({"id": img, "file": Path(img).name, "name": r.get("name", ""),
-                          "set_name": r.get("set_name", ""), "set_code": r.get("set_code", ""),
-                          "check": check, "status": status, "mtime": Path(img).stat().st_mtime})
+                st = "posting"
+            elif st not in ("listed", "skipped") and self._engine.fails.get(img, 0) >= 2:
+                st = "failed"
+            eff = cards.effective_price(r, platform)
+            if st == "queued":
+                queued_count += 1
+                queued_total += eff
+            match = r.get("match", "")
+            out.append({"id": img, "file": Path(img).name, "name": r.get("name", ""),
+                        "set_name": r.get("set_name", ""), "set_code": r.get("set_code", ""),
+                        "check": r.get("check", ""), "state": st,
+                        "price": r.get("price", ""), "effective_price": round(eff, 2),
+                        "price_source": r.get("price_source", ""), "price_manual": r.get("price_manual") == "1",
+                        "language": r.get("language", ""), "condition": r.get("condition", ""),
+                        "first_edition": r.get("first_edition") == "1", "match": match,
+                        "id_product": r.get("id_product", ""),
+                        "candidates": self._candidates_for(r) if match in ("pick", "none") else [],
+                        "mtime": Path(img).stat().st_mtime})
         pending = [{"id": str(p.resolve()), "file": p.name} for p in v.find_images(folder)
                    if str(p.resolve()) not in known] if folder.exists() else []
-        cards.sort(key=lambda c: c["mtime"], reverse=True)
+        out.sort(key=lambda c: c["mtime"], reverse=True)
         return {
             "engine": self._engine.status if self._engine.running() or self._engine.status == "error" else "stopped",
-            "cards": cards,
+            "cards": out,
             "pending": pending,
+            "queued_count": queued_count,
+            "queued_total": round(queued_total, 2),
+            "prices_date": pricing.DATA_DATE.isoformat() if pricing.DATA_DATE else None,
             "log": self._log.since(log_since),
-            "settings": vars(self._settings),
+            "settings": self._public_settings(),
             "update": {**self._update, "progress": self._update_progress,
                        "can_install": updater.can_self_update()},
         }
@@ -201,7 +313,8 @@ class Api:
         return "ok"
 
     def get_options(self) -> dict:
-        return {"sites": SITES, "conditions": CONDITIONS, "data_dir": str(paths.DATA_DIR), "version": __version__}
+        return {"platforms": PLATFORMS, "sites": SITES, "conditions": CONDITIONS, "languages": LANGUAGES,
+                "data_dir": str(paths.DATA_DIR), "version": __version__}
 
     def thumb(self, image: str) -> str:
         if image in self._thumbs:
@@ -265,13 +378,29 @@ class Api:
         os.startfile(self._settings.folder)
 
     # -- settings / control -----------------------------------------------------
+    def _write_settings(self) -> None:
+        data = {**vars(self._settings), "cardmarket_ack": self._cardmarket_ack}
+        paths.SETTINGS.write_text(json.dumps(data, indent=1), encoding="utf-8")
+
     def save_settings(self, data: dict) -> dict:
-        for k in ("folder", "site", "condition", "delay"):
-            if k in data and data[k] not in (None, ""):
-                setattr(self._settings, k, float(data[k]) if k == "delay" else str(data[k]))
+        allowed = {"site": SITE_URLS, "platform": {p for p, _ in PLATFORMS},
+                   "language": LANGUAGES, "condition": CONDITIONS}
+        for k in ("folder", "platform", "site", "language", "condition", "delay", "cardtrader_token"):
+            val = data.get(k)
+            if val in (None, ""):
+                continue  # the token is write-only: an empty field means "keep the saved one"
+            if k == "delay":
+                val = float(val)
+            else:
+                val = str(val).strip()
+                if k in allowed and val not in allowed[k]:
+                    continue
+            setattr(self._settings, k, val)
+        if data.get("cardmarket_ack"):
+            self._cardmarket_ack = True
         Path(self._settings.folder).mkdir(parents=True, exist_ok=True)
-        paths.SETTINGS.write_text(json.dumps(vars(self._settings), indent=1), encoding="utf-8")
-        return vars(self._settings)
+        self._write_settings()
+        return self._public_settings()
 
     def start(self) -> None:
         self._engine.start()
@@ -286,8 +415,62 @@ class Api:
 
     # -- card actions -----------------------------------------------------------
     def save_card(self, image: str, name: str, set_name: str = "", set_code: str = "") -> None:
-        update_row(image, name=name.strip(), set_name=set_name.strip(), set_code=set_code.strip(), check="ok")
+        """Save the name/set and look the card up again (a hand-typed price is kept)."""
+        name, set_name, set_code = name.strip(), set_name.strip(), set_code.strip()
+
+        def change(row):
+            if (row.get("name"), row.get("set_name")) != (name, set_name):
+                row["id_product"] = ""  # another card or set: the product picked before no longer applies
+            row.update(name=name, set_name=set_name, set_code=set_code, check="ok")
+            cards.apply_price(row)
+        self._edit_row(image, change)
         self._engine.fails.pop(image, None)
+
+    def set_price(self, image: str, price) -> str:
+        """Hand-typed price (never overwritten by suggestions); empty clears it and re-suggests.
+        Returns "" on success, else a message for the user."""
+        text = str(price if price is not None else "").strip()
+        if text:
+            try:
+                value = _parse_price(text)
+            except ValueError:
+                return f"\"{text}\" isn't a price"
+
+            def change(row):
+                row.update(price=f"{value:.2f}", price_source="manual", price_manual="1")
+        else:
+            def change(row):
+                row["price_manual"] = ""
+                cards.apply_price(row)
+        if self._edit_row(image, change) is None:
+            return "Card not found"
+        self._engine.fails.pop(image, None)
+        return ""
+
+    def set_details(self, image: str, language: str, condition: str, first_edition) -> str:
+        if language not in LANGUAGES or condition not in CONDITIONS:
+            return "Unknown language or condition"
+
+        def change(row):
+            row.update(language=language, condition=condition, first_edition="1" if first_edition else "")
+        return "" if self._edit_row(image, change) is not None else "Card not found"
+
+    def pick_product(self, image: str, id_product) -> str:
+        """Use this Cardmarket product for the card; its price replaces the suggestion (never a hand-typed one)."""
+        try:
+            pid = int(id_product)
+        except (TypeError, ValueError):
+            return "Unknown product"
+
+        def change(row):
+            row["id_product"] = str(pid)
+            if row.get("price_manual") != "1":
+                priced = pricing.price_for(pid)
+                row["price"], row["price_source"] = (f"{priced[0]:.2f}", priced[1]) if priced else ("", "")
+        if self._edit_row(image, change) is None:
+            return "Card not found"
+        self._engine.fails.pop(image, None)
+        return ""
 
     def approve(self, image: str) -> None:
         update_row(image, check="ok")
@@ -301,7 +484,7 @@ class Api:
 
     def retry(self, image: str) -> None:
         self._engine.fails.pop(image, None)
-        cards.unmark_done("vinted", image)  # "draft again"
+        cards.unmark_done(self._settings.platform, image)  # "list again"
 
     def suggest(self, query: str) -> list[str]:
         """Card-name autocomplete for the edit box."""

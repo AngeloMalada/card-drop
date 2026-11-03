@@ -16,7 +16,7 @@ import requests
 from version import REPO, __version__
 
 API = f"https://api.github.com/repos/{REPO}/releases/latest"
-HEADERS = {"Accept": "application/vnd.github+json", "User-Agent": "yugioh-vinted-lister-updater"}
+HEADERS = {"Accept": "application/vnd.github+json", "User-Agent": "carddrop-updater"}
 
 
 def _ver(tag: str) -> tuple[int, ...]:
