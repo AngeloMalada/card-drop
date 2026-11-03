@@ -55,6 +55,7 @@ class Engine:
             return
         self.stop_event.clear()
         self._done = self._total = 0
+        self.status = "connecting"
         self.thread = threading.Thread(target=self._run_safe, daemon=True)
         self.thread.start()
 
@@ -76,6 +77,9 @@ class Engine:
             self._run()
             if self.status != "error":
                 self.status = "stopped"
+        except SystemExit as e:  # browser listers report problems via sys.exit(message)
+            self.log(str(e))
+            self.status = "error"
         except Exception as e:
             self.log(f"Stopped because of an error: {e}")
             self.status = "error"
@@ -141,7 +145,7 @@ class Engine:
                 name = row["name"].strip()
                 try:
                     lister.post(row)
-                except Exception as e:
+                except (Exception, SystemExit) as e:
                     self.log(f"  {name} ... FAILED: {e}")
                     failed += 1
                     self.fails[image] = self.fails.get(image, 0) + 1

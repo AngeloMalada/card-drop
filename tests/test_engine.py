@@ -1,5 +1,3 @@
-import csv
-
 import pytest
 
 import cards
@@ -123,3 +121,28 @@ def test_engine_open_failure_is_error(env):
     eng = make(lister)
     run(eng)
     assert eng.status == "error" and "Chrome not found" in logs
+
+
+def test_engine_systemexit_in_post_is_card_failure(env):
+    write, make, run, logs = env
+    write([card("a.jpg")])
+    lister = FakeLister()
+    lister.post = lambda row: (_ for _ in ()).throw(SystemExit("boom"))
+    eng = make(lister)
+    run(eng)
+    assert eng.fails["a.jpg"] == 1 and any("boom" in l for l in logs)
+    assert eng.status == "stopped" and lister.closed
+    assert logs[-1] == "Done: 0 listed, 1 failed."
+
+
+def test_engine_status_resets_after_error(env):
+    write, make, run, logs = env
+    write([card("a.jpg")])
+    lister = FakeLister()
+    lister.open = lambda s: (_ for _ in ()).throw(RuntimeError("no chrome"))
+    eng = make(lister)
+    run(eng)
+    assert eng.status == "error"
+    write([])
+    run(eng)
+    assert eng.status == "stopped"
