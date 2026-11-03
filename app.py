@@ -16,6 +16,7 @@ from pathlib import Path
 import webview
 from webview.dom import DOMEventHandler
 
+import cards
 import paths
 import vinted_lister as v
 import updater
@@ -300,10 +301,7 @@ class Api:
 
     def retry(self, image: str) -> None:
         self._engine.fails.pop(image, None)
-        done = v.load_done()
-        if image in done:  # "draft again"
-            done.discard(image)
-            v.DONE_FILE.write_text(json.dumps(sorted(done), indent=1))
+        cards.unmark_done("vinted", image)  # "draft again"
 
     def suggest(self, query: str) -> list[str]:
         """Card-name autocomplete for the edit box."""

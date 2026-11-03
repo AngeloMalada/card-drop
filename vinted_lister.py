@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import argparse
 import csv
-import json
 import random
 import re
 import sys
@@ -27,6 +26,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).parent
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".heic", ".bmp"}
+import cards
+from cards import needs_review  # noqa: F401  (re-exported for app/engine)
 from paths import NAMES_CSV, DONE_FILE, DEFAULT_CARDS
 
 # Each field tries these selectors in order (Vinted changes its markup now and then).
@@ -48,22 +49,13 @@ def find_images(folder: Path) -> list[Path]:
     return sorted(p for p in folder.iterdir() if p.suffix.lower() in IMAGE_EXTS)
 
 
-CSV_FIELDS = ["image", "name", "set_name", "set_code", "check", "confidence"]
+CSV_FIELDS = ["image", "name", "set_name", "set_code", "check", "confidence",
+              "language", "condition", "first_edition", "price", "price_source", "price_manual",
+              "id_product", "match"]
 
 
-def needs_review(row: dict) -> bool:
-    """Cards that watch mode holds back until you fix them in names.csv (and set check to 'ok')."""
-    check = (row.get("check") or "").strip()
-    if not row.get("name", "").strip() or check == "skipped":
-        return True
-    if check in ("ok", "verified", "hand-edited name"):
-        return False
-    if check.startswith("MISMATCH") or check.endswith("CHECK"):
-        return True
-    return float(row.get("confidence") or 0) < 80
-
-
-def extract_all(folder: Path, watch: bool = False) -> list[dict]:
+def extract_all(folder: Path, watch: bool = False, language: str = "English",
+                condition: str = "Near Mint") -> list[dict]:
     """OCR any photos not yet in names.csv, rewrite names.csv, return its rows.
 
     watch=True: quiet about already-known cards, skip photos still being copied in.
@@ -86,6 +78,8 @@ def extract_all(folder: Path, watch: bool = False) -> list[dict]:
         key = str(img.resolve())
         old = existing.get(key)
         if old and old.get("name") and "check" in old:
+            if not old.get("match"):  # row from before pricing existed: price it now
+                cards.apply_price(old)
             rows.append(old)  # keep earlier (possibly hand-edited) result
             if not watch:
                 print(f"  [{i}/{len(images)}] {img.name}: {old['name']} | {old['set_name'] or '(no set)'}  (from names.csv)")
@@ -112,8 +106,12 @@ def extract_all(folder: Path, watch: bool = False) -> list[dict]:
         print(f"  {'new photo' if watch else f'[{i}/{len(images)}]'} {img.name}: {card['name'] or '???'} | "
               f"{card['set_name'] or '?'} {('(' + card['set_code'] + ')') if card['set_code'] else ''}  "
               f"[{card['check']}]" + (f"  <-- {', '.join(flags)}" if flags else ""))
-        rows.append({"image": key, "name": card["name"], "set_name": card["set_name"],
-                     "set_code": card["set_code"], "check": card["check"], "confidence": f"{card['confidence']:.0f}"})
+        new = cards.with_defaults(
+            {"image": key, "name": card["name"], "set_name": card["set_name"],
+             "set_code": card["set_code"], "check": card["check"], "confidence": f"{card['confidence']:.0f}",
+             "first_edition": "1" if card.get("first_edition") else ""},
+            language, condition)
+        rows.append(cards.apply_price(new))
 
     write_csv(rows)
     if not watch:
@@ -148,7 +146,7 @@ def description_for(row: dict) -> str:
 
 def read_csv() -> list[dict]:
     with NAMES_CSV.open(newline="", encoding="utf-8") as f:
-        return list(csv.DictReader(f))
+        return [cards.with_defaults(r) for r in csv.DictReader(f)]
 
 
 # ----------------------------------------------------------------------------- browser
@@ -388,7 +386,8 @@ def make_draft(page, site: str, image: str, name: str, description: str, price: 
 
 
 def load_done() -> set[str]:
-    return set(json.loads(DONE_FILE.read_text())) if DONE_FILE.exists() else set()
+    """Images already drafted on Vinted."""
+    return set(cards.load_done()["vinted"])
 
 
 def post_one(page, r: dict, args, done: set[str], label: str) -> bool:
@@ -404,7 +403,7 @@ def post_one(page, r: dict, args, done: set[str], label: str) -> bool:
         print(f"FAILED: {e}")
         return False
     done.add(image)
-    DONE_FILE.write_text(json.dumps(sorted(done), indent=1))
+    cards.mark_done("vinted", image)
     print("saved as draft")
     return True
 

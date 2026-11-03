@@ -177,6 +177,15 @@ def card_from_passcode(items) -> str:
 
 
 def extract_card(image_path: str | Path) -> dict:
+    """Identify a card and flag whether "1st Edition" is printed on it (first_edition: bool)."""
+    _load_db()
+    items = _ocr_lines(image_path)
+    card = _identify(items)
+    card["first_edition"] = any(re.search(r"1st\s*edition", it[0], re.I) for it in items)
+    return card
+
+
+def _identify(items: list) -> dict:
     """Identify a card three ways - title, printed set code, printed passcode - and cross-check.
 
     Returns {name, confidence, raw, set_name, set_code, check} where check is one of:
@@ -186,8 +195,6 @@ def extract_card(image_path: str | Path) -> dict:
                               the database uses a different name than the print)
       MISMATCH ...          - clear title disagrees with the code; please look at this one
     """
-    _load_db()
-    items = _ocr_lines(image_path)
     name, conf, raw = _match_name(items) if items else ("", 0.0, "")
     by_code = cards_from_code(items)
     by_pass = card_from_passcode(items)

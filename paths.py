@@ -4,13 +4,25 @@ Running from source: next to the code (as before).
 Installed app (PyInstaller build): %APPDATA%\\YugiohVintedLister, since Program Files isn't writable.
 """
 import os
+import shutil
 import sys
 from pathlib import Path
 
-APP_NAME = "YugiohVintedLister"
+APP_NAME = "CardDrop"
+OLD_APP_NAME = "YugiohVintedLister"
 FROZEN = getattr(sys, "frozen", False)
 
+
+def _migrate() -> None:
+    """One-time move of the pre-CardDrop data folder, unless the new one already exists."""
+    base = Path(os.environ.get("APPDATA", Path.home()))
+    old, new = base / OLD_APP_NAME, base / APP_NAME
+    if old.is_dir() and not new.exists():
+        shutil.move(str(old), str(new))
+
+
 if FROZEN:
+    _migrate()
     DATA_DIR = Path(os.environ.get("APPDATA", Path.home())) / APP_NAME
 else:
     DATA_DIR = Path(__file__).parent
