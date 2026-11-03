@@ -14,7 +14,11 @@ The app keeps its data in `%APPDATA%\CardDrop`. By default photos are copied int
    - **Needs review**: the card name is uncertain. Click **Edit**, fix the name (it autocompletes from the official card list), pick the set, then **Save & approve**.
    - **Pick version**: several Cardmarket products match, usually one per rarity. Click the right one on the tile.
    - **No price**: Cardmarket has no match or no price. Pick a product from the list or type a price.
+   - **No product** (Cardmarket only): Cardmarket listings are made on a product page, so a typed price isn't enough. Pick the product.
+   - **Check listing**: posting went wrong after the listing was sent, so it may already be live. Look on the site, then click **It's listed** or **Not listed — retry**. CardDrop never posts these again by itself.
 4. **Start listing.** The header shows `Queued: N cards · €X`. **Start listing (N)** posts exactly the cards that are queued at that moment, one by one, then stops. Photos added during a run wait for the next Start.
+
+What has been listed where is kept in `done.json` (with a `done.json.bak` of the previous version). If that file is ever damaged, CardDrop shows the error and won't start listing until it is fixed, so nothing gets posted twice.
 
 **Edit** a card to change its name, set, language, condition, first edition and price. The **Language** and **Condition** in the sidebar are the defaults for new cards (English, Near Mint).
 
@@ -69,11 +73,11 @@ Run the tests with `.venv\Scripts\python -m pytest`.
 ```
 .venv\Scripts\python vinted_lister.py
 ```
-Reads the photos in `cards\` into `names.csv`, pauses so you can check it, then posts the queued cards on Vinted once, at the same human pace. Options:
+Downloads today's Cardmarket prices, reads the photos in `cards\` into `names.csv` with a suggested price each, and pauses so you can check it. It then prints every queued card with the price it will be listed at (at least €1.00, Vinted's minimum) and asks you to type `yes` before it publishes them as **live** Vinted listings, once, at the same human pace. To set your own price in `names.csv`, also put `1` in its `price_manual` column. Options:
 
 | flag | meaning |
 |---|---|
 | `--site https://www.vinted.de` | your Vinted site (default vinted.hr) |
 | `--extract-only` / `--post-only` | run just one half |
-| `--yes` | skip the review pause |
+| `--yes` | skip the review pause and the confirmation: post the queued cards right away |
 | `--inspect` | print the Vinted form's fields (use if Vinted changes its page and a field isn't found) |
