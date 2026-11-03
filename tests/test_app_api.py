@@ -217,6 +217,28 @@ def test_refresh_prices_reprices_on_new_date(env, monkeypatch):
     assert "Prices from 2026-11-04" in logged(log)
 
 
+def test_failed_reprice_is_retried(env, monkeypatch):
+    api, _ = env.make()
+    img = env.add("a.jpg")
+    monkeypatch.setattr(pricing, "ensure_fresh", lambda now=None: date(2026, 11, 4))
+    monkeypatch.setitem(PRICES, 7, (3.0, "1-day avg"))
+    real_write, fail = v.write_csv, [True]
+
+    def flaky_write(rows):
+        if fail[0]:
+            raise OSError("names.csv locked")
+        real_write(rows)
+    monkeypatch.setattr(v, "write_csv", flaky_write)
+    with pytest.raises(OSError):
+        api.refresh_prices(datetime(2026, 11, 4, 9))
+    assert api._prices_date is None  # not marked as re-priced
+    assert env.row(img)["price"] == "2.50"
+    fail[0] = False  # the next refresh re-prices
+    api.refresh_prices(datetime(2026, 11, 4, 9))
+    assert api._prices_date == date(2026, 11, 4)
+    assert env.row(img)["price"] == "3.00"
+
+
 def test_refresh_prices_failure_logs_old_date(env, monkeypatch):
     api, log = env.make()
     monkeypatch.setattr(pricing, "ensure_fresh", lambda now=None: date(2026, 11, 2))

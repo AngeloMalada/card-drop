@@ -173,9 +173,9 @@ class Api:
         else:
             self._log.add("Price download failed - no prices yet")
         if got and got != self._prices_date:
-            self._prices_date = got
             self._candidates.clear()
             self._reprice_all()
+            self._prices_date = got  # only once re-priced, so a failure is retried by the next refresh
         return got
 
     def _reprice_all(self) -> None:
@@ -219,8 +219,10 @@ class Api:
     def get_state(self, log_since: int = 0) -> dict:
         folder = Path(self._settings.folder)
         platform = self._settings.platform
+        # pricing keeps its data in unlocked module globals: every app-side pricing call runs under CSV_LOCK
         with CSV_LOCK:
             rows = v.read_csv() if v.NAMES_CSV.exists() else []
+            candidates = {r["image"]: self._candidates_for(r) for r in rows if r.get("match") in ("pick", "none")}
         done = cards.load_done()
         known = {r["image"] for r in rows}
         out = []
@@ -247,7 +249,7 @@ class Api:
                         "language": r.get("language", ""), "condition": r.get("condition", ""),
                         "first_edition": r.get("first_edition") == "1", "match": match,
                         "id_product": r.get("id_product", ""),
-                        "candidates": self._candidates_for(r) if match in ("pick", "none") else [],
+                        "candidates": candidates.get(img, []),
                         "mtime": Path(img).stat().st_mtime})
         pending = [{"id": str(p.resolve()), "file": p.name} for p in v.find_images(folder)
                    if str(p.resolve()) not in known] if folder.exists() else []
