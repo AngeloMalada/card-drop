@@ -266,7 +266,7 @@ class Api:
 
     # -- settings / control -----------------------------------------------------
     def save_settings(self, data: dict) -> dict:
-        for k in ("folder", "site", "price", "condition", "delay"):
+        for k in ("folder", "site", "condition", "delay"):
             if k in data and data[k] not in (None, ""):
                 setattr(self._settings, k, float(data[k]) if k == "delay" else str(data[k]))
         Path(self._settings.folder).mkdir(parents=True, exist_ok=True)

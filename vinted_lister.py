@@ -11,14 +11,13 @@ Usage:
     python vinted_lister.py                 # extract names, review, then post drafts
     python vinted_lister.py --extract-only  # just build names.csv
     python vinted_lister.py --post-only     # skip extraction, post from existing names.csv
-    python vinted_lister.py --watch         # stay connected (one Chrome 'Allow'), draft photos as they arrive
+    python vinted_lister.py --watch         # like the default, but no pause to review names.csv
     python vinted_lister.py --inspect       # open the Vinted form and dump its fields (debugging)
 """
 from __future__ import annotations
 
 import argparse
 import csv
-import random
 import re
 import sys
 import time
@@ -137,68 +136,11 @@ def load_done() -> set[str]:
     return set(cards.load_done()["vinted"])
 
 
-def post_one(page, r: dict, args, done: set[str], label: str) -> bool:
-    """Create one draft; record it in done.json. Returns True on success."""
-    name, image = r["name"].strip(), r["image"]
-    print(f"  {label} yugioh-{name} ... ", end="", flush=True)
-    if not Path(image).exists():
-        print("SKIP (image missing)")
-        return False
-    try:
-        make_draft(page, args.site, image, name, description_for(r), args.price, args.condition)
-    except Exception as e:
-        print(f"FAILED: {e}")
-        return False
-    done.add(image)
-    cards.mark_done("vinted", image)
-    print("saved as draft")
-    return True
-
-
-def human_wait(args) -> None:
-    wait = random.uniform(args.delay, args.delay * 2.5)
-    if random.random() < 0.15:  # now and then take a longer "coffee" break
-        wait += random.uniform(30, 120)
-    print(f"      (waiting {wait:.0f}s)")
-    time.sleep(wait)
-
-
 def post_all(args) -> None:
-    rows = [r for r in read_csv() if r.get("name", "").strip()]
-    done = load_done()
-    todo = [r for r in rows if r["image"] not in done]
-    if not todo:
-        print("Nothing to post (all cards in names.csv are already done - delete done.json to redo).")
-        return
-    print(f"\nPosting {len(todo)} draft(s) to {args.site} ({len(rows) - len(todo)} already done).")
-
-    pw, browser, ctx = connect(args.cdp)
-    page = ctx.new_page()
-    page.bring_to_front()
-    failed = []
-    try:
-        for i, r in enumerate(todo, 1):
-            if not post_one(page, r, args, done, f"[{i}/{len(todo)}]"):
-                failed.append(r["name"].strip())
-                if args.stop_on_error:
-                    break
-            if i < len(todo):
-                human_wait(args)
-    finally:
-        page.close()
-        pw.stop()  # disconnects only - your Chrome stays open
-
-    print(f"\nDone. {len(todo) - len(failed)} saved, {len(failed)} failed.")
-    if failed:
-        print("Failed: " + ", ".join(failed) + "\nRerun the same command to retry only these.")
-
-
-def watch(args) -> None:
-    """Connect to Chrome ONCE, then keep drafting new photos as they land in the folder."""
+    """Run the engine once for Vinted: post every card that is queued now, then stop."""
     from engine import Engine, Settings
-    eng = Engine(Settings(folder=args.folder, site=args.site, price=args.price,
-                          condition=args.condition, delay=args.delay, cdp=args.cdp))
-    print("Cards that need a check are held: fix them in names.csv and set check to 'ok'. Ctrl+C to stop.")
+    eng = Engine(Settings(folder=args.folder, platform="vinted", site=args.site,
+                          delay=args.delay, cdp=args.cdp))
     eng.start()
     try:
         while eng.running():
@@ -207,6 +149,8 @@ def watch(args) -> None:
         print("Stopping...")
         eng.stop()
         eng.thread.join()
+    if eng.status == "error":
+        sys.exit(1)
 
 
 def inspect(args) -> None:
@@ -231,31 +175,26 @@ def main() -> None:
     ap = argparse.ArgumentParser(description="Turn Yu-Gi-Oh! card photos into Vinted drafts.")
     ap.add_argument("--folder", default=str(DEFAULT_CARDS), help="folder with card photos (default: ./cards)")
     ap.add_argument("--site", default="https://www.vinted.hr", help="your Vinted site, e.g. https://www.vinted.de")
-    ap.add_argument("--price", default="1", help="price in EUR (default 1)")
-    ap.add_argument("--condition", default="New without tags", help="condition label exactly as Vinted shows it")
     ap.add_argument("--cdp", default=None, help="override Chrome address (default: auto-detect your running Chrome)")
     ap.add_argument("--delay", type=float, default=15.0, help="min seconds between listings (random up to 2.5x, plus occasional longer breaks)")
     ap.add_argument("--yes", action="store_true", help="don't pause to review names.csv")
-    ap.add_argument("--stop-on-error", action="store_true")
     g = ap.add_mutually_exclusive_group()
     g.add_argument("--extract-only", action="store_true")
     g.add_argument("--post-only", action="store_true")
     g.add_argument("--inspect", action="store_true", help="dump the Vinted form fields (for fixing selectors)")
-    g.add_argument("--watch", action="store_true", help="stay connected and draft new photos as they appear (one 'Allow')")
+    g.add_argument("--watch", action="store_true", help="same as the default: extract, then post what is queued once")
     args = ap.parse_args()
     args.site = args.site.rstrip("/")
 
     if args.inspect:
         return inspect(args)
-    if args.watch:
-        return watch(args)
     if not args.post_only:
         folder = Path(args.folder)
         folder.mkdir(exist_ok=True)
         extract_all(folder)
         if args.extract_only:
             return
-        if not args.yes:
+        if not args.yes and not args.watch:
             input("\nCheck/edit names.csv now (fix any wrong names, clear a name to skip that card).\n"
                   "Save it, then press Enter to start creating drafts... ")
     if not NAMES_CSV.exists():
