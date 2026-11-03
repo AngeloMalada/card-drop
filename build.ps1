@@ -1,4 +1,4 @@
-# Builds the Windows app (distCardDrop) and, if Inno Setup is installed, the installer (installer).
+# Builds the Windows app (dist\CardDrop) and, if Inno Setup is installed, the installer (installer\).
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
 
@@ -30,5 +30,5 @@ if ($iscc) {
   if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed" }
   Write-Host "`nInstaller: $PSScriptRoot\installer\CardDrop-Setup.exe"
 } else {
-  Write-Host "`nInno Setup not found - app built in dist\YugiohVintedLister (no installer)."
+  Write-Host "`nInno Setup not found - app built in dist\CardDrop (no installer)."
 }
