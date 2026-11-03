@@ -75,3 +75,24 @@ def test_match_normalises_quotes(data):
 
 def test_match_without_data_is_none(price_dir):
     assert pricing.match("Pot of Greed", "Anything") == ("none", [])
+
+
+def test_match_tied_expansions_is_pick(price_dir, monkeypatch):
+    singles = [
+        {"idProduct": 11, "name": "Dark Magician", "idExpansion": 1},
+        {"idProduct": 12, "name": "Dark Magician", "idExpansion": 2},
+    ]
+    nonsingles = [
+        {"idProduct": 1, "name": "Starter Deck: Kaiba Card Pack", "idExpansion": 1},
+        {"idProduct": 2, "name": "Starter Deck: Yugi Card Pack", "idExpansion": 2},
+    ]
+    (price_dir / "price_guide.json").write_text(json.dumps({"priceGuides": []}))
+    (price_dir / "singles.json").write_text(json.dumps({"products": singles}))
+    (price_dir / "nonsingles.json").write_text(json.dumps({"products": nonsingles}))
+    monkeypatch.setattr(pricing, "DATA_DATE", TODAY)
+    status, cands = pricing.match("Dark Magician", "Starter Deck")
+    assert status == "pick"
+    assert [(c.id_product, c.expansion) for c in cands] == [
+        (11, "Starter Deck: Kaiba"),
+        (12, "Starter Deck: Yugi"),
+    ]

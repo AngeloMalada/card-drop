@@ -202,16 +202,20 @@ def match(name: str, set_name: str) -> tuple[str, list[Candidate]]:
     names = expansion_names()
     target = _norm_expansion(set_name)
     best_score = 0.0
-    best_expansion = None
-    for exp_id in {p["idExpansion"] for p in products}:
+    best_expansions: list[int] = []
+    for exp_id in sorted({p["idExpansion"] for p in products}):
         exp_name = names.get(exp_id)
         if not exp_name or not target:
             continue
         score = fuzz.token_set_ratio(target, _norm_expansion(exp_name))
-        if score >= EXPANSION_MATCH_THRESHOLD and score > best_score:
-            best_score, best_expansion = score, exp_id
-    if best_expansion is not None:
-        in_set = sorted((p for p in products if p["idExpansion"] == best_expansion), key=lambda p: p["idProduct"])
+        if score < EXPANSION_MATCH_THRESHOLD or score < best_score:
+            continue
+        if score > best_score:
+            best_score, best_expansions = score, []
+        best_expansions.append(exp_id)
+    if best_expansions:
+        # Tied expansions are ambiguous: return all of them so the user picks.
+        in_set = sorted((p for p in products if p["idExpansion"] in best_expansions), key=lambda p: p["idProduct"])
         candidates = [_candidate(p, names) for p in in_set]
         return ("ok" if len(candidates) == 1 else "pick"), candidates
     everything = sorted(products, key=lambda p: (names.get(p["idExpansion"], ""), p["idProduct"]))
