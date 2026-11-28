@@ -1,3 +1,5 @@
+import uuid
+
 import pytest
 
 from platforms import cardtrader as ct
@@ -9,6 +11,8 @@ EDITABLE = [
                                                     {"value": "fr", "label": "French"}]},
     {"name": "first_edition", "possible_values": [True, False]},
 ]
+# Random per run, so no credential-like literal lives in the source.
+FAKE_TOKEN = uuid.uuid4().hex
 BLUEPRINT = {"id": 777, "name": "Dark Magician", "expansion_id": 5, "editable_properties": EDITABLE}
 ROW = {"image": "a.jpg", "name": "Dark Magician", "set_name": "Legend of Blue Eyes", "set_code": "LOB-EN005",
        "condition": "Excellent", "language": "English", "first_edition": "1", "price": "2.5",
@@ -52,7 +56,7 @@ class FakeSession:
 
 
 class Settings:
-    cardtrader_token = "SECRET-TOKEN"
+    cardtrader_token = FAKE_TOKEN
 
 
 def opened(monkeypatch, session):
@@ -66,7 +70,7 @@ def test_cardtrader_payload(monkeypatch):
     s = FakeSession()
     lister = opened(monkeypatch, s)
     lister.post(ROW)
-    assert s.headers["Authorization"] == "Bearer SECRET-TOKEN"
+    assert s.headers["Authorization"] == f"Bearer {FAKE_TOKEN}"
     url, payload = s.posts[0]
     assert url == "https://api.cardtrader.com/api/v2/products"
     assert payload == {
@@ -85,7 +89,7 @@ def test_cardtrader_unknown_condition_raises(monkeypatch):
     lister = opened(monkeypatch, FakeSession(blueprint=bp))
     with pytest.raises(RuntimeError, match="condition") as e:
         lister.post(ROW)
-    assert "SECRET-TOKEN" not in str(e.value)
+    assert FAKE_TOKEN not in str(e.value)
 
 
 class ListSession(FakeSession):
@@ -138,7 +142,7 @@ def test_cardtrader_unclear_outcome_is_maybe_posted(monkeypatch, outcome):
     from platforms import MaybePosted
     with pytest.raises(MaybePosted) as e:
         opened(monkeypatch, PostFails(outcome)).post(ROW)
-    assert "SECRET-TOKEN" not in str(e.value)
+    assert FAKE_TOKEN not in str(e.value)
 
 
 @pytest.mark.parametrize("outcome", [ct.requests.ConnectTimeout("connect timed out"), "refused", 422])

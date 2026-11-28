@@ -1,5 +1,6 @@
 """Api layer of the desktop app (no window, no background threads)."""
 import json
+import uuid
 from datetime import date, datetime
 
 import pytest
@@ -152,7 +153,7 @@ def test_load_settings_keeps_euro_site(env):
 
 def test_token_never_returned(env):
     api, log = env.make()
-    secret = "sekrit-token-123"
+    secret = uuid.uuid4().hex  # random per run - no credential-like literal in the source
     out = api.save_settings({"platform": "cardtrader", "cardtrader_token": secret})
     assert secret not in json.dumps(out)
     st = api.get_state()
