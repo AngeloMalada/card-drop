@@ -26,6 +26,24 @@ import updater
 from engine import CSV_LOCK, Engine, Settings, update_row
 from version import __version__
 
+
+def _send_to_recycle_bin(path: str) -> None:
+    """Move a file to the Windows Recycle Bin (undoable). Raises OSError on failure."""
+    import ctypes
+    from ctypes import wintypes
+
+    class SHFILEOPSTRUCTW(ctypes.Structure):
+        _fields_ = [("hwnd", wintypes.HWND), ("wFunc", wintypes.UINT), ("pFrom", wintypes.LPCWSTR),
+                    ("pTo", wintypes.LPCWSTR), ("fFlags", ctypes.c_ushort), ("fAnyOperationsAborted", wintypes.BOOL),
+                    ("hNameMappings", ctypes.c_void_p), ("lpszProgressTitle", wintypes.LPCWSTR)]
+
+    FO_DELETE, FOF_SILENT, FOF_NOCONFIRMATION, FOF_ALLOWUNDO, FOF_NOERRORUI = 3, 0x4, 0x10, 0x40, 0x400
+    op = SHFILEOPSTRUCTW(wFunc=FO_DELETE, pFrom=str(Path(path).resolve()) + "\0",  # double-NUL terminated list
+                         fFlags=FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI)
+    rc = ctypes.windll.shell32.SHFileOperationW(ctypes.byref(op))
+    if rc or op.fAnyOperationsAborted or Path(path).exists():
+        raise OSError(f"Windows error {rc:#x}" if rc else "the move was cancelled")
+
 APP_TITLE = "CardDrop"
 RES_DIR = Path(getattr(sys, "_MEIPASS", Path(__file__).parent))
 CHROME = Path(os.environ.get("PROGRAMFILES", r"C:\Program Files")) / "Google/Chrome/Application/chrome.exe"
@@ -512,6 +530,27 @@ class Api:
         """'Not listed - retry': it didn't go through, so queue it again."""
         cards.unmark_check(self._settings.platform, image)
         self._engine.fails.pop(image, None)
+
+    def delete_card(self, image: str) -> str:
+        """Remove a card: its photo goes to the Recycle Bin and its row leaves names.csv.
+
+        Returns "" on success, else a message for the user. The photo is binned first - if
+        that fails the row is kept, otherwise the scanner would just add the photo back.
+        """
+        if self._engine.current == image:
+            return "This card is being listed right now - wait for it to finish."
+        with CSV_LOCK:
+            if Path(image).exists():
+                try:
+                    _send_to_recycle_bin(image)
+                except OSError as e:
+                    return f"Couldn't move the photo to the Recycle Bin: {e}"
+            rows = v.read_csv() if v.NAMES_CSV.exists() else []
+            v.write_csv([r for r in rows if r["image"] != image])
+        self._thumbs.pop(image, None)
+        self._engine.fails.pop(image, None)
+        self._log.add(f"Deleted {Path(image).name} (photo moved to the Recycle Bin).")
+        return ""
 
     def retry(self, image: str) -> None:
         self._engine.fails.pop(image, None)

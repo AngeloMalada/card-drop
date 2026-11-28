@@ -1,5 +1,6 @@
 """Api layer of the desktop app (no window, no background threads)."""
 import json
+from pathlib import Path
 import uuid
 from datetime import date, datetime
 
@@ -335,3 +336,43 @@ def test_sets_for_with_rarity_entries(env, monkeypatch):
                                                              ["MP25-EN050", "Mega-Pack", "Quarter Century Secret Rare"]]})
     api, _ = env.make()
     assert api.sets_for("Pot of Greed") == [["MP25-EN050", "Mega-Pack"]]
+
+
+def test_delete_card_removes_row_and_recycles_photo(env, monkeypatch):
+    api, _ = env.make()
+    keep, gone = env.add("a.jpg"), env.add("b.jpg")
+    binned = []
+    monkeypatch.setattr(app, "_send_to_recycle_bin", lambda p: binned.append(p))
+    assert api.delete_card(gone) == ""
+    assert binned == [gone]
+    assert [r["image"] for r in v.read_csv()] == [keep]
+    assert all(c["id"] != gone for c in api.get_state()["cards"])
+
+
+def test_delete_card_keeps_row_if_photo_cannot_be_recycled(env, monkeypatch):
+    api, _ = env.make()
+    img = env.add("a.jpg")
+
+    def fail(p):
+        raise OSError("in use")
+    monkeypatch.setattr(app, "_send_to_recycle_bin", fail)
+    assert "in use" in api.delete_card(img)
+    assert [r["image"] for r in v.read_csv()] == [img]
+
+
+def test_delete_card_refused_while_posting(env, monkeypatch):
+    api, _ = env.make()
+    img = env.add("a.jpg")
+    monkeypatch.setattr(app, "_send_to_recycle_bin", lambda p: None)
+    api._engine.current = img
+    assert api.delete_card(img) != ""
+    assert [r["image"] for r in v.read_csv()] == [img]
+
+
+def test_delete_card_with_missing_photo_still_removes_row(env, monkeypatch):
+    api, _ = env.make()
+    img = env.add("a.jpg")
+    Path(img).unlink()
+    monkeypatch.setattr(app, "_send_to_recycle_bin", lambda p: (_ for _ in ()).throw(AssertionError("not called")))
+    assert api.delete_card(img) == ""
+    assert v.read_csv() == []

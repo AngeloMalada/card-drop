@@ -189,6 +189,7 @@
     background: rgba(14,16,22,.8); backdrop-filter: blur(8px); color: var(--text);
   }
   .icon-btn:hover { background: var(--surface-3); }
+  .icon-btn.danger:hover { background: var(--bad-soft); color: var(--bad); border-color: rgba(240,97,109,.35); }
   .icon-btn svg { width: 15px; height: 15px; }
   .progress { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: rgba(0,0,0,.4); overflow: hidden; }
   .progress::after {
@@ -541,6 +542,7 @@
       </div>
       <div class="modal-foot">
         <button type="button" class="btn btn-ghost" id="mSkip">Skip this card</button>
+        <button type="button" class="btn btn-ghost" id="mDelete">Delete</button>
         <div class="spacer"></div>
         <button type="button" class="btn" id="mCancel">Cancel</button>
         <button type="submit" class="btn btn-ok" id="mSave">Save &amp; approve</button>
@@ -586,6 +588,7 @@ const ICON = {
   retry: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg>',
   skip: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="m6 18 12-12"/></svg>',
   check: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>',
+  trash: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></svg>',
   play: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13a1 1 0 0 0 1.5.86l10.5-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5Z"/></svg>',
   stop: '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>',
 };
@@ -793,6 +796,7 @@ function buildTile(c) {
   const menu = c.status === "reading" || c.status === "posting" ? "" : `<div class="tile-menu">
       ${c.status === "listed" ? `<button class="icon-btn" title="List again" data-a="retry">${ICON.retry}</button>` : `<button class="icon-btn" title="Edit" data-a="edit">${ICON.edit}</button>`}
       ${c.status !== "skipped" && c.status !== "listed" ? `<button class="icon-btn" title="Skip this card" data-a="skip">${ICON.skip}</button>` : ""}
+      <button class="icon-btn danger" title="Delete this card" data-a="delete">${ICON.trash}</button>
     </div>`;
   const priceRow = c.status === "reading" ? "" : `<div class="price-row">
       <div class="affix"><input class="field price-in ${c.status === "no-price" ? "need" : ""}" value="${esc(c.price)}" inputmode="decimal"
@@ -836,6 +840,7 @@ $("#grid").addEventListener("click", async e => {
   if (a === "edit") return openEdit(c);
   if (a === "approve") { await api.approve(id); toast(`Approved ${c.name}`); }
   if (a === "skip") { await api.skip(id); toast("Card skipped"); }
+  if (a === "delete") { if (!await deleteCard(c)) return; }
   if (a === "unskip") { await api.unskip(id); }
   if (a === "retry") { await api.retry(id); toast(c.status === "listed" ? "Queued to list again" : "Will retry"); }
   if (a === "confirm-listed") { await api.confirm_listed(id); toast(`Marked ${c.name} as listed`); }
@@ -949,6 +954,16 @@ $("#mForm").addEventListener("submit", async e => {
   closeEdit(); refresh();
 });
 $("#mCancel").onclick = closeEdit;
+// Delete = photo to the Recycle Bin + card removed from the list. Returns true if it went.
+async function deleteCard(c) {
+  const label = c.name || "this card";
+  const note = c.status === "listed" ? "\nThe live listing itself is not removed." : "";
+  if (!confirm(`Delete ${label}?\n\nThe card leaves the list and its photo goes to the Recycle Bin.${note}`)) return false;
+  const err = await api.delete_card(c.id);
+  toast(err || `Deleted ${label}`, err ? "warn" : undefined);
+  return !err;
+}
+$("#mDelete").onclick = async () => { if (editing && await deleteCard(editing)) { closeEdit(); refresh(); } };
 $("#mSkip").onclick = async () => { if (editing) { await api.skip(editing.id); toast("Card skipped"); } closeEdit(); refresh(); };
 $("#modalBg").addEventListener("mousedown", e => { if (e.target === e.currentTarget) closeEdit(); });
 document.addEventListener("keydown", e => {
