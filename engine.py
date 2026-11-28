@@ -1,15 +1,19 @@
-"""Background worker: stay connected to Chrome and turn new card photos into Vinted drafts.
+"""Background worker: one run posts the cards that are queued when Start is pressed, then stops.
 
-Used by both the desktop app (app.py) and `vinted_lister.py --watch`.
+Used by both the desktop app (app.py) and `vinted_lister.py --watch`. The engine never scans or
+extracts photos (the app's scanner does that); it only reads names.csv.
 """
 from __future__ import annotations
 
+import dataclasses
 import random
 import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
 
+import cards
+import platforms
 import vinted_lister as v
 
 # names.csv is touched by the worker and by the app's table edits.
@@ -19,30 +23,52 @@ CSV_LOCK = threading.RLock()
 @dataclass
 class Settings:
     folder: str
+    platform: str = "vinted"
     site: str = "https://www.vinted.hr"
-    price: str = "1"
-    condition: str = "New without tags"
+    language: str = "English"
+    condition: str = "Near Mint"
     delay: float = 15.0
     cdp: str | None = None
+    cardtrader_token: str = ""
 
 
 class Engine:
-    def __init__(self, settings: Settings, log=print):
-        self.s = settings
+    def __init__(self, settings: Settings, log=print, lister_factory=platforms.get):
+        self.settings = settings  # shared with the UI; each run works on a copy taken at Start
+        self.s = dataclasses.replace(settings)
         self.log = log
+        self.lister_factory = lister_factory
         self.stop_event = threading.Event()
         self.thread: threading.Thread | None = None
         self.status = "stopped"       # stopped | connecting | running | stopping | error
-        self.current: str | None = None  # image being drafted right now
+        self.current: str | None = None  # image being posted right now
         self.fails: dict[str, int] = {}
+        self._done = 0
+        self._total = 0
+
+    @property
+    def progress(self) -> tuple[int, int]:
+        """(cards handled, cards queued) in the current or last run."""
+        return self._done, self._total
 
     # -- control ---------------------------------------------------------------
-    def start(self) -> None:
+    def start(self) -> str:
+        """Start one run. Returns "" or the reason it can't start."""
         if self.thread and self.thread.is_alive():
-            return
+            return ""
+        try:
+            cards.load_done()
+        except cards.DoneFileError as e:
+            self.log(str(e))
+            self.status = "error"
+            return str(e)
+        self.s = dataclasses.replace(self.settings)  # settings changed during the run apply to the next one
         self.stop_event.clear()
+        self._done = self._total = 0
+        self.status = "connecting"
         self.thread = threading.Thread(target=self._run_safe, daemon=True)
         self.thread.start()
+        return ""
 
     def stop(self) -> None:
         if self.thread and self.thread.is_alive():
@@ -60,8 +86,9 @@ class Engine:
     def _run_safe(self) -> None:
         try:
             self._run()
-            self.status = "stopped"
-        except SystemExit as e:  # connect() reports problems via sys.exit(message)
+            if self.status != "error":
+                self.status = "stopped"
+        except SystemExit as e:  # browser listers report problems via sys.exit(message)
             self.log(str(e))
             self.status = "error"
         except Exception as e:
@@ -70,83 +97,91 @@ class Engine:
         finally:
             self.current = None
 
+    def _queued(self) -> list[str]:
+        """Images that are queued for this platform right now, in names.csv order."""
+        with CSV_LOCK:
+            rows = v.read_csv() if v.NAMES_CSV.exists() else []
+        done = cards.load_done()
+        return [r["image"] for r in rows
+                if cards.state(r, self.s.platform, done) == "queued" and self.fails.get(r["image"], 0) < 2]
+
+    def _fresh_queued_row(self, image: str) -> dict | None:
+        """Re-read names.csv: you may have edited this card since Start was pressed."""
+        with CSV_LOCK:
+            rows = v.read_csv() if v.NAMES_CSV.exists() else []
+        row = next((r for r in rows if r["image"] == image), None)
+        if row and cards.state(row, self.s.platform, cards.load_done()) == "queued":
+            return row
+        return None
+
     def _run(self) -> None:
         s = self.s
-        folder = Path(s.folder)
-        folder.mkdir(parents=True, exist_ok=True)
-        from card_names import _load_db
-        _load_db()
+        todo = self._queued()
+        self._total = len(todo)
+        if not todo:
+            self.log("Nothing queued.")
+            return
 
         self.status = "connecting"
-        pw, browser, ctx = v.connect(s.cdp)
-        page = ctx.new_page()
-        self.status = "running"
-        done = v.load_done()
-        held_shown: set[str] = set()
-        last_post = 0.0
-        args = _Args(s)
-        self.log(f"Connected. Watching {folder} - new photos become drafts on {s.site}.")
+        lister = self.lister_factory(s.platform)
         try:
-            while not self.stop_event.is_set():
-                if not browser.is_connected():
-                    self.log("Chrome connection closed (Chrome restarted?). Press Start again.")
-                    self.status = "error"
-                    return
-                with CSV_LOCK:
-                    rows = v.extract_all(folder, watch=True)
-                todo = None
-                for r in rows:
-                    img = r["image"]
-                    if img in done or self.fails.get(img, 0) >= 2 or not Path(img).exists():
-                        continue
-                    if v.needs_review(r):
-                        key = f"{img}|{r.get('name')}|{r.get('check')}"
-                        if key not in held_shown and r.get("name", "").strip() and r.get("check") != "skipped":
-                            held_shown.add(key)
-                            self.log(f"  HELD {Path(img).name}: '{r['name']}' [{r.get('check')}] - check it and press Approve")
-                        continue
-                    todo = r
+            lister.open(s)
+        except (Exception, SystemExit) as e:  # browser listers report problems via sys.exit(message)
+            self.log(str(e))
+            self.status = "error"
+            return
+        self.status = "running"
+        self.log(f"Listing {len(todo)} card(s) on {s.platform}.")
+        listed = failed = to_check = 0
+        last_post = 0.0
+        try:
+            for image in todo:
+                if self.stop_event.is_set():
                     break
-                if todo is None:
-                    self._sleep(5)
+                if lister.paced and last_post:
+                    gap = s.delay * random.uniform(1, 2.5)
+                    if random.random() < 0.15:
+                        gap += random.uniform(30, 120)  # occasional longer break
+                    wait = gap - (time.time() - last_post)
+                    if wait > 0:
+                        self.log(f"      (waiting {wait:.0f}s)")
+                        if not self._sleep(wait):
+                            break
+                row = self._fresh_queued_row(image)
+                if row is None:
+                    self.log(f"  skipped {Path(image).name} (changed since Start)")
+                    self._done += 1
                     continue
-
-                gap = s.delay * random.uniform(1, 2.5)
-                if random.random() < 0.15 and last_post:
-                    gap += random.uniform(30, 120)  # occasional longer break
-                wait = gap - (time.time() - last_post)
-                if wait > 0:
-                    self.log(f"      (waiting {wait:.0f}s)")
-                    if not self._sleep(wait):
-                        break
-                with CSV_LOCK:  # re-read: you may have edited this card while we waited
-                    fresh = {r["image"]: r for r in v.read_csv()}.get(todo["image"])
-                if not fresh or v.needs_review(fresh) or not fresh.get("name", "").strip():
-                    continue
-                if page.is_closed():
-                    page = ctx.new_page()
-                self.current = fresh["image"]
-                ok = v.post_one(page, fresh, args, done, "->")
-                self.current = None
-                if not ok:
-                    self.fails[fresh["image"]] = self.fails.get(fresh["image"], 0) + 1
-                    if self.fails[fresh["image"]] >= 2:
-                        self.log(f"     giving up on {Path(fresh['image']).name} (use Retry after fixing it)")
+                self.current = image
+                name = row["name"].strip()
+                try:
+                    lister.post(row)
+                except platforms.MaybePosted as e:
+                    # Never retried automatically: posting it again could make a duplicate live listing.
+                    cards.mark_check(s.platform, image)
+                    to_check += 1
+                    self.log(f"  {name} ... MAYBE LISTED: {e}")
+                    self.log(f"     check {s.platform} and confirm it on the card ('It's listed' / 'Not listed')")
+                except (Exception, SystemExit) as e:
+                    self.log(f"  {name} ... FAILED: {e}")
+                    failed += 1
+                    self.fails[image] = self.fails.get(image, 0) + 1
+                    if self.fails[image] >= 2:
+                        self.log(f"     giving up on {Path(image).name} (use Retry after fixing it)")
+                else:
+                    cards.mark_done(s.platform, image)
+                    listed += 1
+                    self.log(f"  {name} ... listed")
+                finally:
+                    self.current = None
+                    self._done += 1
                 last_post = time.time()
         finally:
             try:
-                if not page.is_closed():
-                    page.close()
+                lister.close()
             except Exception:
                 pass
-            pw.stop()  # disconnects only - Chrome stays open
-            self.log("Disconnected from Chrome.")
-
-
-class _Args:
-    """Adapter so vinted_lister.post_one() can read settings like argparse args."""
-    def __init__(self, s: Settings):
-        self.site, self.price, self.condition = s.site.rstrip("/"), s.price, s.condition
+        self.log(f"Done: {listed} listed, {failed} failed" + (f", {to_check} to check." if to_check else "."))
 
 
 # -- names.csv helpers for the app --------------------------------------------

@@ -1,15 +1,18 @@
-# Builds the Windows app (dist\YugiohVintedLister) and, if Inno Setup is installed, the installer (installer\).
+# Builds the Windows app (dist\CardDrop) and, if Inno Setup is installed, the installer (installer\).
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
 
 .\.venv\Scripts\pyinstaller app.py `
-  --name YugiohVintedLister `
+  --name CardDrop `
   --windowed `
   --icon assets\icon.ico `
   --add-data "ui;ui" `
   --add-data "assets\icon.ico;assets" `
   --collect-all rapidocr `
   --collect-all playwright `
+  --collect-submodules platforms `
+  --hidden-import pricing `
+  --hidden-import cards `
   --collect-all pillow_heif `
   --collect-binaries onnxruntime `
   --noconfirm --clean
@@ -25,7 +28,7 @@ if ($iscc) {
   $version = (Select-String -Path version.py -Pattern '__version__ = "(.+)"').Matches[0].Groups[1].Value
   & $iscc "/DAppVersion=$version" installer.iss
   if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed" }
-  Write-Host "`nInstaller: $PSScriptRoot\installer\YugiohVintedLister-Setup.exe"
+  Write-Host "`nInstaller: $PSScriptRoot\installer\CardDrop-Setup.exe"
 } else {
-  Write-Host "`nInno Setup not found - app built in dist\YugiohVintedLister (no installer)."
+  Write-Host "`nInno Setup not found - app built in dist\CardDrop (no installer)."
 }

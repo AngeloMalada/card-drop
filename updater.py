@@ -16,7 +16,7 @@ import requests
 from version import REPO, __version__
 
 API = f"https://api.github.com/repos/{REPO}/releases/latest"
-HEADERS = {"Accept": "application/vnd.github+json", "User-Agent": "yugioh-vinted-lister-updater"}
+HEADERS = {"Accept": "application/vnd.github+json", "User-Agent": "carddrop-updater"}
 
 
 def _ver(tag: str) -> tuple[int, ...]:
@@ -51,7 +51,7 @@ def can_self_update() -> bool:
 
 
 def download(url: str, progress=None) -> Path:
-    dest = Path(tempfile.gettempdir()) / "YugiohVintedLister-Setup.exe"
+    dest = Path(tempfile.gettempdir()) / "CardDrop-Setup.exe"
     with requests.get(url, headers={"User-Agent": HEADERS["User-Agent"]}, stream=True, timeout=60) as r:
         r.raise_for_status()
         total = int(r.headers.get("content-length") or 0)
@@ -72,7 +72,7 @@ def download(url: str, progress=None) -> Path:
 def install_and_restart(setup: Path) -> None:
     """Run the installer silently once this app has exited, then start the new version."""
     exe = Path(sys.executable)
-    script = Path(tempfile.gettempdir()) / "YugiohVintedLister-update.cmd"
+    script = Path(tempfile.gettempdir()) / "CardDrop-update.cmd"
     script.write_text(
         "@echo off\r\n"
         "ping -n 3 127.0.0.1 >nul\r\n"  # give the app a moment to exit
