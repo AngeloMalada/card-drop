@@ -76,8 +76,21 @@ BRAND = "Yu-Gi-Oh!"
 
 
 def _dropdown_value(page, testid: str) -> str:
+    """Text a Vinted dropdown currently shows.
+
+    Older forms rendered it in a separate "<testid>--value" element; since Nov 2026 it is the
+    value of the input itself (e.g. <input data-testid="catalog-select-dropdown-input" value="...">).
+    """
     loc = page.locator(f'[data-testid="{testid}--value"]')
-    return loc.inner_text().strip() if loc.count() else ""
+    if loc.count():
+        return loc.first.inner_text().strip()
+    inp = page.locator(f'[data-testid="{testid}"]')
+    if inp.count():
+        try:
+            return (inp.first.input_value() or "").strip()
+        except Exception:  # not an <input> - fall back to its text
+            return inp.first.inner_text().strip()
+    return ""
 
 
 def ensure_category(page) -> None:
@@ -154,8 +167,9 @@ def set_condition(page, condition: str) -> None:
     btn = first(page, "condition", timeout=20000)
     if not btn:
         raise RuntimeError("Condition field didn't appear (Vinted hadn't picked a category yet).")
-    value = page.locator('[data-testid="category-condition-single-list-input--value"]')
-    if value.count() and value.inner_text().strip().lower() == condition.lower():
+    def shown() -> str:
+        return _dropdown_value(page, "category-condition-single-list-input")
+    if shown().lower() == condition.lower():
         return
     btn.scroll_into_view_if_needed()
     btn.hover()
@@ -172,8 +186,9 @@ def set_condition(page, condition: str) -> None:
     pause(page, 0.2, 0.6)
     opt.click()
     pause(page, 0.6, 1.5)
-    if value.count() and condition.lower() not in value.inner_text().lower():
-        raise RuntimeError(f"Tried to set condition '{condition}' but it shows '{value.inner_text().strip()}'.")
+    got = shown()
+    if got and condition.lower() not in got.lower():
+        raise RuntimeError(f"Tried to set condition '{condition}' but it shows '{got}'.")
 
 
 def make_listing(page, site: str, image: str, name: str, description: str, price: str, condition: str,
